@@ -36,6 +36,12 @@ def _authorized_release_fingerprints() -> set[str]:
     return root_cli.authorized("release-manifest")
 
 
+def _keyring_version() -> int:
+    from signing.common.keyring import keyring_version, load_keyring
+
+    return keyring_version(load_keyring())
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     records = assets_mod.load_records([Path(p) for p in args.records])
     out = Path(args.out)
@@ -53,6 +59,7 @@ def cmd_build(args: argparse.Namespace) -> int:
                 workflow_run_id=args.run_id,
                 workflow_ref=args.workflow_ref,
                 signing_policy=args.policy,
+                keyring_version=_keyring_version(),
             ),
             encoding="utf-8",
             newline="\n",
@@ -234,6 +241,7 @@ def run_gate(
             findings += G.check_manifest(
                 manifest, repository=repository, release_tag=tag, trigger_commit=trigger_commit,
                 source_commit=source_commit, run_id=run_id, sums_text=sums_text,
+                keyring_version=keyring.get("keyringVersion"),
             )
         except (ValueError, OSError, SigningError) as error:
             findings.append(G.Finding("manifest-mismatch", f"unreadable signed manifest: {error}"))
@@ -370,6 +378,20 @@ def cmd_check_source(args: argparse.Namespace) -> int:
     return 1 if findings else 0
 
 
+def cmd_recheck(args: argparse.Namespace) -> int:
+    from signing.release import gate as G
+    from signing.release.github_api import GitHub
+
+    github = GitHub(args.repository, args.release_id)
+    verified = json.loads(Path(args.verified).read_text(encoding="utf-8"))
+    findings = G.recheck_release(github.release(), github.list_assets(), verified, expect_draft=args.expect_draft == "true")
+    allowed, lines = G.decide(findings, "enforce")
+    for line in lines:
+        print(line)
+    print(f"release re-check ({'draft' if args.expect_draft == 'true' else 'published'}): {'ok' if allowed else 'BLOCKED'}")
+    return 0 if allowed else 1
+
+
 def cmd_required_records(args: argparse.Namespace) -> int:
     for name in assets_mod.required_records(windows_arm64=args.windows_arm64 == "true"):
         print(name)
@@ -475,6 +497,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--source-commit", required=True)
     p.add_argument("--repo", default=".")
     p.set_defaults(func=cmd_check_source)
+
+    p = sub.add_parser("recheck", help="the draft/published release holds exactly what the gate verified")
+    p.add_argument("--repository", required=True)
+    p.add_argument("--release-id", required=True)
+    p.add_argument("--verified", required=True, help="verified-assets.json written by `gate --verified-out`")
+    p.add_argument("--expect-draft", required=True, choices=("true", "false"))
+    p.set_defaults(func=cmd_recheck)
 
     p = sub.add_parser("required-records", help="print the build records an official release must have")
     p.add_argument("--windows-arm64", default="true", choices=("true", "false"))

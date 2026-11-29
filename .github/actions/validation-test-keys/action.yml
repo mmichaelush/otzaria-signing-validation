@@ -9,6 +9,10 @@ inputs:
   kind:
     description: windows | macos | linux-rpm | release | android
     required: true
+outputs:
+  fingerprint:
+    description: Public fingerprint of the Android test key (for the jobs that verify the APK); empty for other kinds.
+    value: ${{ steps.android.outputs.fingerprint }}
 runs:
   using: composite
   steps:
@@ -89,6 +93,7 @@ runs:
         rm -f "$out/primary-key.secret.asc" "$out/revocation-certificate.asc"
 
     - name: Android test keystore
+      id: android
       if: inputs.kind == 'android'
       shell: bash
       run: |
@@ -105,4 +110,5 @@ runs:
         { echo "VALIDATION_ANDROID_KEYSTORE_BASE64=$b64"; echo "VALIDATION_ANDROID_PASSWORD=$pw"
           echo "VALIDATION_ANDROID_ALIAS=otzaria-validation"
           echo "SIGNING_TEST_FINGERPRINTS_ANDROID=$sha"; } >> "$GITHUB_ENV"
+        echo "fingerprint=$sha" >> "$GITHUB_OUTPUT"
         rm -rf "$out"

@@ -242,6 +242,38 @@ class PureChecksTest(unittest.TestCase):
         self.assertEqual(len(pages), 2)
         self.assertEqual(sum((AT.bundles_from_api_response(p) for p in pages), []), [{"p": 1}, {"p": 2}])
 
+    def test_recheck_blocks_an_asset_replaced_added_or_removed_after_verification(self):
+        verified = {"releaseAssets": {"a.zip": "sha256:" + "a" * 64, "b.zip": "sha256:" + "b" * 64}}
+        same = [{"name": "a.zip", "digest": "sha256:" + "a" * 64}, {"name": "b.zip", "digest": "sha256:" + "b" * 64}]
+        draft = {"draft": True}
+        self.assertEqual(G.recheck_release(draft, same, verified, expect_draft=True), [])
+        replaced = [dict(same[0], digest="sha256:" + "c" * 64), same[1]]
+        added = same + [{"name": "evil.exe", "digest": "sha256:" + "d" * 64}]
+        removed = same[:1]
+        for assets, check in ((replaced, "asset-replaced"), (added, "asset-added"), (removed, "asset-removed")):
+            findings = G.recheck_release(draft, assets, verified, expect_draft=True)
+            self.assertEqual([f.check for f in findings], [check])
+            self.assertEqual(findings[0].severity, "hard")
+            self.assertFalse(G.decide(findings, "report")[0], "report mode must not publish a changed release either")
+
+    def test_recheck_checks_the_state_of_the_release_and_warns_when_it_is_not_immutable(self):
+        verified = {"releaseAssets": {}}
+        self.assertEqual([f.check for f in G.recheck_release({"draft": False}, [], verified, expect_draft=True)], ["release-state"])
+        self.assertEqual([f.check for f in G.recheck_release({"draft": True}, [], verified, expect_draft=False)], ["release-state", "immutable-release"])
+        published = G.recheck_release({"draft": False, "immutable": True}, [], verified, expect_draft=False)
+        self.assertEqual(published, [])
+        warn = G.recheck_release({"draft": False, "immutable": False}, [], verified, expect_draft=False)
+        self.assertEqual([(f.check, f.severity) for f in warn], [("immutable-release", "warn")])
+
+    def test_a_manifest_signed_under_another_keyring_version_is_refused(self):
+        manifest = {"repository": REPO, "releaseTag": TAG, "triggerCommit": TRIGGER, "sourceCommit": SOURCE,
+                    "workflowRunId": RUN, "publisher": "otzaria.org", "project": "Otzaria", "assets": [], "keyringVersion": 3}
+        kw = dict(repository=REPO, release_tag=TAG, trigger_commit=TRIGGER, source_commit=SOURCE, run_id=RUN, sums_text=f"{'a' * 64}  a.zip" + chr(10))
+        self.assertEqual([f.message for f in G.check_manifest(manifest, keyring_version=3, **kw) if "keyring" in f.message], [])
+        stale = G.check_manifest(manifest, keyring_version=4, **kw)
+        self.assertTrue(any("keyringVersion is 3, the keyring is at 4" in f.message for f in stale))
+        self.assertFalse(any("keyringVersion" in f.message for f in G.check_manifest(manifest, **kw)), "not enforced when the keyring has no version")
+
     def test_native_signature_evidence_rules(self):
         exe = A.Asset("otzaria-1.0-windows.exe", 5, "e" * 64)
         rpm = A.Asset("otzaria-1.0-linux-x86_64.rpm", 5, "f" * 64)

@@ -68,6 +68,7 @@ def build_assets_manifest(
     workflow_run_id: str,
     workflow_ref: str,
     signing_policy: str,
+    keyring_version: int | None = None,
 ) -> str:
     """Plan-shaped manifest of EVERY release asset (names, sizes, digests, classification).
 
@@ -103,6 +104,9 @@ def build_assets_manifest(
         "signingPolicy": signing_policy,
         "assets": rows,
     }
+    if keyring_version is not None:
+        # The verifiers' rollback protection: a manifest signed under an older keyring is refused.
+        document["keyringVersion"] = keyring_version
     return json.dumps(document, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
 
 

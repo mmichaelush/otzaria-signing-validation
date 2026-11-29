@@ -110,8 +110,12 @@ def check_manifest(
     source_commit: str,
     run_id: str,
     sums_text: str,
+    keyring_version: int | None = None,
 ) -> list[Finding]:
     findings: list[Finding] = []
+    if keyring_version is not None and manifest.get("keyringVersion") != keyring_version:
+        # signed under another keyring: a manifest from before a revocation must not be accepted as current
+        findings.append(Finding("manifest-mismatch", f"keyringVersion is {manifest.get('keyringVersion')!r}, the keyring is at {keyring_version}"))
     expected = {
         "repository": repository,
         "releaseTag": release_tag,
@@ -293,6 +297,30 @@ def check_native_signatures(
         signer = str(entry.get("signer", "")).upper()
         if accepted and signer not in accepted:
             findings.append(Finding("native-signature", f"{name}: signed by {signer or 'nobody'}, not an authorised {method} key"))
+    return findings
+
+
+# --- 4c. nothing changed between verification and publication (and after it) ----------------------------
+def recheck_release(
+    release: Mapping[str, object], assets: Sequence[Mapping[str, object]], verified: Mapping[str, object], *, expect_draft: bool
+) -> list[Finding]:
+    """The draft (before publishing) or the published release (after) must hold exactly the assets the
+    gate verified, with the same digests: an asset replaced, added or removed in between blocks. Always
+    `hard`: it is not a completeness check that `report` mode may relax."""
+    findings: list[Finding] = []
+    if bool(release.get("draft")) != expect_draft:
+        findings.append(Finding("release-state", f"the release is {'a draft' if release.get('draft') else 'published'}, expected {'a draft' if expect_draft else 'published'}", "hard"))
+    expected = dict(verified.get("releaseAssets") or {})  # type: ignore[arg-type]
+    actual = {str(a["name"]): a.get("digest") for a in assets}
+    for name in sorted(set(expected) | set(actual)):
+        if name not in actual:
+            findings.append(Finding("asset-removed", f"{name} was verified but is no longer in the release", "hard"))
+        elif name not in expected:
+            findings.append(Finding("asset-added", f"{name} was added after the gate verified the release", "hard"))
+        elif expected[name] != actual[name]:
+            findings.append(Finding("asset-replaced", f"{name} was replaced after verification ({expected[name]} -> {actual[name]})", "hard"))
+    if not expect_draft and release.get("immutable") is not True:
+        findings.append(Finding("immutable-release", "the published release is not immutable: enable Immutable releases in the repository settings so its assets and tag can no longer change", "warn"))
     return findings
 
 

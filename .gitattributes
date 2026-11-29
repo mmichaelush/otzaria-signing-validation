@@ -33,3 +33,4 @@ tool/ui_lint/baseline.json text eol=lf
 # (core.autocrlf on Windows runners) changes the signed bytes and breaks every signature check.
 test/update/signature/fixtures/** -text
 tool/signing/keys/** -text
+tool/signing/tests/fixtures/attestation/** -text

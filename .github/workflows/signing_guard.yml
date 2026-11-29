@@ -19,6 +19,8 @@ on:
       - 'CODE_SIGNING_POLICY.md'
       - '.github/workflows/build-and-announce.yml'
       - '.github/actions/attest-release-record/**'
+      - '.github/actions/validation-test-keys/**'
+      - '.github/workflows/signing_e2e_validation.yml'
       - 'lib/update/signature/**'
       - '.github/workflows/signing_guard.yml'
       - '.github/workflows/signing_key_expiry.yml'
@@ -63,8 +65,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0   # the keyring is compared with the pull request's base
       - name: Validate the signing policy and the keyring
         run: python3 -m signing.common.key_expiry --fail-within 0
+        working-directory: tool
+      # A revocation may not be removed or reverted, a key may not disappear, the version may not go back.
+      - name: Keyring rollback protection
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 -m signing.common.keyring_progress --base-ref "$BASE_SHA" --repo-root ..
         working-directory: tool
       - name: Workflow security lint (signing secrets, injection, pull_request_target)
         run: python3 tool/signing/lint_workflows.py
@@ -89,6 +99,10 @@ jobs:
           python --version
           gpg --version | head -1 || echo "gpg missing: its tests are skipped"
           openssl version || true
+      # sigstore, hash-pinned: the cryptographic verification of a real Artifact Attestation is tested here
+      # (test_attestation_crypto.py is skipped, loudly, when it is missing)
+      - name: Install the attestation verifier (hash-pinned)
+        run: python -m pip install --require-hashes -r tool/signing/requirements-attest.txt
       - name: Unit and key-script tests
         shell: bash   # Git Bash on Windows: the scripts are bash, and its PATH carries gpg/openssl
         run: python -m unittest discover -s tool/signing/tests -t tool -v

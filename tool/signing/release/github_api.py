@@ -26,6 +26,12 @@ class GitHub:
     def _gh(self, args: Sequence[str], check: bool = True) -> subprocess.CompletedProcess:
         return subprocess.run(["gh", *args], capture_output=True, check=False)
 
+    def release(self) -> dict:
+        result = self._gh(["api", f"repos/{self.repository}/releases/{self.release_id}"])
+        if result.returncode != 0:
+            raise SigningError("cannot read the release: " + result.stderr.decode("utf-8", "replace").strip())
+        return json.loads(result.stdout.decode("utf-8"))
+
     def list_assets(self) -> list[dict]:
         result = self._gh(["api", "--paginate", f"repos/{self.repository}/releases/{self.release_id}/assets?per_page=100", "--jq", ".[]"])
         if result.returncode != 0:

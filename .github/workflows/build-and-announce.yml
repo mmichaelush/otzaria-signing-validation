@@ -3,6 +3,12 @@ name: "Build, Release and Announce"
 permissions:
   contents: write
 
+env:
+  # מצב החתימה של הריצה. ריצת signing_validation חותמת רק במפתחות test שנוצרים בתוכה ואינה יכולה לפרסם;
+  # כל ריצה אחרת משתמשת ב-keyring של production. הערך נגזר מהקלט בלבד, לעולם לא ממשתנה מאגר.
+  SIGNING_VALIDATION: ${{ github.event_name == 'workflow_dispatch' && inputs.signing_validation == true && 'true' || 'false' }}
+  SIGNING_ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.signing_validation == true && 'test' || 'production' }}
+
 on:
   workflow_dispatch:
     inputs:
@@ -42,6 +48,10 @@ on:
         description: "מספר תיקון חירום לגרסה שהוזנה (0–99)"
         type: string
         default: "0"
+      signing_validation:
+        description: "בדיקת חתימה בלבד: בונה וחותם במפתחות test זמניים שנוצרים בריצה, יוצר Attestations אמיתיים ומריץ את שער האימות על טיוטה זמנית שנמחקת בסוף. אינו מפרסם, אינו יוצר תג, אינו משנה גרסה (new_version חייב להיות ריק), אינו מפעיל חנויות, פורום או שליחה חיצונית, ואינו נוגע במפתחות production. יש לבטל את create_release ו-announce_release"
+        type: boolean
+        default: false
 
   # טריגר לפרסום בלבד. published נשלח גם על prerelease —
   # הוספת prereleased לרשימה גורמת להרצה כפולה (שני פוסטים בפורום)
@@ -51,21 +61,20 @@ on:
 jobs:
   # שדות new_version ו-hotfix בהרצה ידנית: מריצים את סקריפט הגרסה, דוחפים
   # לענף שממנו הופעל ה-workflow, וכל שאר ה-jobs נבנים מה-sha החדש.
-  bump_version:
+  # בדיקה מקדימה לפני כל שינוי: מדיניות הריצה (מי רשאי לחתום ולפרסם) וקיום סודות החתימה. רצה ב-Environment
+  # production-signing רק בשחרור רשמי (שם נשמרים הסודות), בלי סודות בכל ריצה אחרת. כשל כאן עוצר את bump_version
+  # (שדוחף commit) ואת כל מה שאחריו. docs/security/release-verification.md
+  signing_preflight:
     runs-on: ubuntu-latest
+    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.create_release && inputs.signing_validation != true && inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos) && 'production-signing' || '' }}
     env:
-      OFFICIAL_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.create_release && inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos }}
+      OFFICIAL_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.create_release && inputs.signing_validation != true && inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos }}
+      REQUESTED_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.create_release == true }}
       HAVE_WINDOWS: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 != '' }}
       HAVE_MACOS: ${{ secrets.MACOS_SIGNING_P12_BASE64 != '' }}
       HAVE_LINUX: ${{ secrets.LINUX_RPM_SIGNING_KEY != '' }}
       HAVE_RELEASE: ${{ secrets.RELEASE_GPG_PRIVATE_SUBKEY != '' }}
-    outputs:
-      sha: ${{ steps.push.outputs.sha || github.sha }}
-      library_tag: ${{ steps.library_release.outputs.tag }}
     steps:
-      # מדיניות החתימה (docs/security/release-verification.md): שחרור רשמי רק מענף מורשה (dev, main
-      # או תג) ורק עם כל סודות החתימה. במצב report (tool/signing/policy.json) זה מדווח ולא חוסם;
-      # במצב enforce הכשל כאן עוצר את כל ה-jobs שתלויים ב-bump_version, לפני שנבנה משהו.
       - name: Clone repository (signing policy)
         uses: actions/checkout@v7.0.1
         with:
@@ -78,10 +87,20 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           RUN_REF: ${{ github.ref }}
         run: |
+          create="$OFFICIAL_RELEASE"
+          [ "$SIGNING_VALIDATION" != true ] || create="$REQUESTED_RELEASE"
           python3 tool/signing/release/cli.py policy-check \
-            --event "$EVENT_NAME" --ref "$RUN_REF" --create-release "$OFFICIAL_RELEASE" \
+            --event "$EVENT_NAME" --ref "$RUN_REF" --create-release "$create" \
+            --validation "$SIGNING_VALIDATION" --repository "$GITHUB_REPOSITORY" --signing-environment "$SIGNING_ENVIRONMENT" \
             --windows "$HAVE_WINDOWS" --macos "$HAVE_MACOS" --linux "$HAVE_LINUX" --release "$HAVE_RELEASE"
 
+  bump_version:
+    needs: [signing_preflight]
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.push.outputs.sha || github.sha }}
+      library_tag: ${{ steps.library_release.outputs.tag }}
+    steps:
       # תג אחד של SeforimLibrary לכל הריצה: "latest" עלול להתחלף בין ה-jobs,
       # וכל חבילה הייתה נארזת עם מסד אחר.
       - name: Resolve the library release for this run
@@ -99,11 +118,17 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Validate requested version
-        if: github.event_name == 'workflow_dispatch' && (inputs.new_version != '' || inputs.hotfix != '0')
+        if: github.event_name == 'workflow_dispatch' && (inputs.new_version != '' || inputs.hotfix != '0' || inputs.signing_validation == true)
         env:
           NEW_VERSION: ${{ inputs.new_version }}
           HOTFIX: ${{ inputs.hotfix }}
         run: |
+          # ריצת בדיקת חתימה אינה דוחפת commit לענף: אין העלאת גרסה
+          if [ "$SIGNING_VALIDATION" = true ] && { [ -n "$NEW_VERSION" ] || [ "$HOTFIX" != 0 ]; }; then
+            echo "::error::signing_validation לא מעלה גרסה: new_version חייב להיות ריק ו-hotfix 0 (ריצה כזו אינה דוחפת commit)"
+            exit 1
+          fi
+          [ "$SIGNING_VALIDATION" != true ] || exit 0
           if [ -z "$NEW_VERSION" ]; then
             echo "::error::hotfix מחייב הזנת new_version"
             exit 1
@@ -118,14 +143,14 @@ jobs:
           fi
 
       - name: Clone branch
-        if: github.event_name == 'workflow_dispatch' && inputs.new_version != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.new_version != '' && inputs.signing_validation != true
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
 
       - name: Run version script and push
         id: push
-        if: github.event_name == 'workflow_dispatch' && inputs.new_version != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.new_version != '' && inputs.signing_validation != true
         env:
           NEW_VERSION: ${{ inputs.new_version }}
           HOTFIX: ${{ inputs.hotfix }}
@@ -148,7 +173,8 @@ jobs:
     needs: [bump_version]
     runs-on: ubuntu-latest
     env:
-      CREATE_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.create_release && inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos }}
+      # ריצת signing_validation יוצרת טיוטה זמנית (תג ייחודי, לעולם לא מתפרסמת) כמו שחרור רשמי
+      CREATE_RELEASE: ${{ github.event_name == 'workflow_dispatch' && (inputs.create_release || inputs.signing_validation) && inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos }}
     outputs:
       release_id: ${{ steps.draft.outputs.id }}
       tag: ${{ steps.version.outputs.tag }}
@@ -175,6 +201,10 @@ jobs:
           fi
           
           TAG=$(bash tool/version/release_tag.sh "$VERSION" '${{ github.ref }}' '${{ github.run_number }}')
+          # תג של ריצת בדיקה אינו יכול להתנגש בגרסה אמיתית ואינו נוצר בפועל (טיוטה לא יוצרת תג)
+          if [ "$SIGNING_VALIDATION" = true ]; then
+            TAG="signing-validation-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          fi
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           echo "title=Otzaria $TAG" >> "$GITHUB_OUTPUT"
 
@@ -187,6 +217,7 @@ jobs:
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
           RELEASE_TITLE: ${{ steps.version.outputs.title }}
           BUILD_SHA: ${{ needs.bump_version.outputs.sha }}
+          PRERELEASE: ${{ env.SIGNING_VALIDATION }}
         run: |
           set -euo pipefail
           releases="repos/${{ github.repository }}/releases"
@@ -224,7 +255,7 @@ jobs:
           for attempt in 1 2 3; do
             id=$(gh api -X POST "$releases" \
               -f tag_name="$RELEASE_TAG" -f target_commitish="$BUILD_SHA" \
-              -f name="$RELEASE_TITLE" -F draft=true -F prerelease=false --jq .id) && break
+              -f name="$RELEASE_TITLE" -F draft=true -F prerelease="$PRERELEASE" --jq .id) && break
             # A create that timed out may still have landed.
             id=$(with_tag | awk '$2 == "true" {print $1; exit}' || true)
             [ -z "$id" ] || break
@@ -305,7 +336,9 @@ jobs:
           if [ "$fetch_status" = 3 ]; then
             rebuild_tag=$(cat "$rebuild_tag_file")
             rebuild_hint="build-library-index.yml in Otzaria/SeforimLibrary (release_tag=$rebuild_tag, otzaria_run_id=$GITHUB_RUN_ID)"
-            if [ -z "$SEFORIM_LIBRARY_DISPATCH_TOKEN" ]; then
+            if [ "$SIGNING_VALIDATION" = true ]; then
+              echo "::warning::signing validation: not dispatching the library index build ($rebuild_hint)"
+            elif [ -z "$SEFORIM_LIBRARY_DISPATCH_TOKEN" ]; then
               echo "::warning::SEFORIM_LIBRARY_DISPATCH_TOKEN is not set — dispatch $rebuild_hint manually, then rerun the failed jobs"
             elif jq -nc --arg tag "$rebuild_tag" --arg run "$GITHUB_RUN_ID" --arg ref "$GITHUB_REF_NAME" \
                 '{ref: "otzaria", inputs: {release_tag: $tag, otzaria_run_id: $run, otzaria_ref: $ref}}' \
@@ -388,6 +421,7 @@ jobs:
     if: "!cancelled() && needs.bump_version.result == 'success' && github.event_name != 'release' && github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.build_windows)"
     needs: [bump_version, prepare_release]
     runs-on: windows-2025
+    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.create_release && inputs.signing_validation != true && inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos) && 'production-signing' || '' }}
     permissions:
       contents: write
       id-token: write
@@ -403,7 +437,7 @@ jobs:
       VC_REDIST_URL: 'https://download.visualstudio.microsoft.com/download/pr/ebdab8e5-1d7b-4d9f-a11b-cbb1720c3b12/843068991DAAA1F73AD9F6239BCE4D0F6A07A51F18C37EA2A867E9BECA71295C/VC_redist.x64.exe'
       VC_REDIST_SHA256: '843068991DAAA1F73AD9F6239BCE4D0F6A07A51F18C37EA2A867E9BECA71295C'
       VC_REDIST_MIN_VERSION: '14.51.36247.0'
-      SIGN_WINDOWS: ${{ github.event_name == 'workflow_dispatch' && secrets.WINDOWS_SIGNING_PFX_BASE64 != '' }}
+      SIGN_WINDOWS: ${{ github.event_name == 'workflow_dispatch' && (inputs.signing_validation == true || secrets.WINDOWS_SIGNING_PFX_BASE64 != '') }}
     # env:
     #   RUSTUP_HOME: ${{ github.workspace }}\.rustup
     #   CARGO_HOME:  ${{ github.workspace }}\.cargo
@@ -647,14 +681,19 @@ jobs:
       # חתימת קוד (docs/security/code-signing.md): רצה רק כשהסוד קיים (הרצה ידנית
       # עם מפתחות החתימה). בלעדיו הבנייה זהה לקודמת. התעודה נטענת לחנות זמנית
       # בלי אפשרות ייצוא ומוסרת בסוף (remove_certificate), גם בכישלון.
+      # ריצת signing_validation: מפתח test זמני שנוצר כאן ומת עם הריצה (לא סוד, לא נשמר)
+      - name: Throw-away test signing key (windows)
+        if: env.SIGNING_VALIDATION == 'true'
+        uses: ./.github/actions/validation-test-keys
+        with:
+          kind: windows
+
       - name: Import the Windows signing certificate
         if: env.SIGN_WINDOWS == 'true'
         shell: pwsh
         env:
-          WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
-          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
-          SIGNING_ENVIRONMENT: ${{ vars.SIGNING_ENVIRONMENT }}
-          SIGNING_TEST_FINGERPRINTS_WINDOWS: ${{ vars.SIGNING_TEST_FINGERPRINTS_WINDOWS }}
+          WINDOWS_SIGNING_PFX_BASE64: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_WINDOWS_PFX_BASE64 || secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_WINDOWS_PFX_PASSWORD || secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
         run: |
           $fingerprints = @(python tool/signing/cli.py authorized --purpose windows --require)
           if ($LASTEXITCODE -ne 0) { throw 'no authorized Windows signing key in the keyring' }
@@ -937,12 +976,13 @@ jobs:
     if: "!cancelled() && needs.bump_version.result == 'success' && github.event_name != 'release' && github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.build_windows_arm64)"
     needs: [bump_version, prepare_release]
     runs-on: windows-11-arm
+    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.create_release && inputs.signing_validation != true && inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos) && 'production-signing' || '' }}
     permissions:
       contents: write
       id-token: write
       attestations: write
     env:
-      SIGN_WINDOWS: ${{ github.event_name == 'workflow_dispatch' && secrets.WINDOWS_SIGNING_PFX_BASE64 != '' }}
+      SIGN_WINDOWS: ${{ github.event_name == 'workflow_dispatch' && (inputs.signing_validation == true || secrets.WINDOWS_SIGNING_PFX_BASE64 != '') }}
     steps:
       - name: Clone repository
         uses: actions/checkout@v7.0.1
@@ -1105,14 +1145,19 @@ jobs:
       # חתימת קוד (docs/security/code-signing.md): רצה רק כשהסוד קיים (הרצה ידנית
       # עם מפתחות החתימה). בלעדיו הבנייה זהה לקודמת. התעודה נטענת לחנות זמנית
       # בלי אפשרות ייצוא ומוסרת בסוף (remove_certificate), גם בכישלון.
+      # ריצת signing_validation: מפתח test זמני שנוצר כאן ומת עם הריצה (לא סוד, לא נשמר)
+      - name: Throw-away test signing key (windows)
+        if: env.SIGNING_VALIDATION == 'true'
+        uses: ./.github/actions/validation-test-keys
+        with:
+          kind: windows
+
       - name: Import the Windows signing certificate
         if: env.SIGN_WINDOWS == 'true'
         shell: pwsh
         env:
-          WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
-          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
-          SIGNING_ENVIRONMENT: ${{ vars.SIGNING_ENVIRONMENT }}
-          SIGNING_TEST_FINGERPRINTS_WINDOWS: ${{ vars.SIGNING_TEST_FINGERPRINTS_WINDOWS }}
+          WINDOWS_SIGNING_PFX_BASE64: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_WINDOWS_PFX_BASE64 || secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_WINDOWS_PFX_PASSWORD || secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
         run: |
           $fingerprints = @(python tool/signing/cli.py authorized --purpose windows --require)
           if ($LASTEXITCODE -ne 0) { throw 'no authorized Windows signing key in the keyring' }
@@ -1317,6 +1362,7 @@ jobs:
     if: "!cancelled() && needs.bump_version.result == 'success' && github.event_name != 'release' && (github.event_name != 'workflow_dispatch' || inputs.build_linux)"
     needs: [bump_version, prepare_release]
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    environment: ${{ matrix.target == 'rpm' && (github.event_name == 'workflow_dispatch' && inputs.create_release && inputs.signing_validation != true && inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos) && 'production-signing' || '' }}
     permissions:
       contents: write
       id-token: write
@@ -1336,7 +1382,7 @@ jobs:
       LIBRARY_PATH: /opt/wpe-sdk/lib
       # הפלאגין jni דורש כותרות JDK בזמן CMake (ב-runner הרגיל JDK מותקן מראש)
       JAVA_HOME: /usr/lib/jvm/java-17-openjdk-${{ matrix.arch == 'aarch64' && 'arm64' || 'amd64' }}
-      SIGN_LINUX: ${{ github.event_name == 'workflow_dispatch' && secrets.LINUX_RPM_SIGNING_KEY != '' }}
+      SIGN_LINUX: ${{ github.event_name == 'workflow_dispatch' && (inputs.signing_validation == true || secrets.LINUX_RPM_SIGNING_KEY != '') }}
     steps:
       # חובה לפני actions/checkout.0.1: הקונטיינר מינימלי וחסרים בו git/curl/unzip/zstd.
       # בלי git ה-checkout מוריד tarball בלי היסטוריה ושלב בדיקת הגרסה (git log) נשבר;
@@ -1902,14 +1948,19 @@ jobs:
           echo "Successfully patched and rebuilt the .rpm package."
       
       # חתימת RPM אחרי שהחבילה הושלמה: כל שינוי אחריה היה מבטל אותה. רק כשהסוד קיים.
+      # ריצת signing_validation: מפתח test זמני שנוצר כאן ומת עם הריצה (לא סוד, לא נשמר)
+      - name: Throw-away test signing key (linux-rpm)
+        if: matrix.target == 'rpm' && env.SIGNING_VALIDATION == 'true'
+        uses: ./.github/actions/validation-test-keys
+        with:
+          kind: linux-rpm
+
       - name: Sign the RPM package
         if: matrix.target == 'rpm' && env.SIGN_LINUX == 'true'
         shell: bash
         env:
-          LINUX_RPM_SIGNING_KEY: ${{ secrets.LINUX_RPM_SIGNING_KEY }}
-          LINUX_RPM_SIGNING_PASSPHRASE: ${{ secrets.LINUX_RPM_SIGNING_PASSPHRASE }}
-          SIGNING_ENVIRONMENT: ${{ vars.SIGNING_ENVIRONMENT }}
-          SIGNING_TEST_FINGERPRINTS_LINUX_RPM: ${{ vars.SIGNING_TEST_FINGERPRINTS_LINUX_RPM }}
+          LINUX_RPM_SIGNING_KEY: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_LINUX_RPM_KEY || secrets.LINUX_RPM_SIGNING_KEY }}
+          LINUX_RPM_SIGNING_PASSPHRASE: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_LINUX_RPM_PASSPHRASE || secrets.LINUX_RPM_SIGNING_PASSPHRASE }}
         run: |
           set -euo pipefail
           apt-get install -y --no-install-recommends gnupg python3
@@ -2221,6 +2272,9 @@ jobs:
     if: "!cancelled() && needs.bump_version.result == 'success' && github.event_name != 'release' && github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.build_android)"
     needs: [bump_version, prepare_release]
     runs-on: ubuntu-latest
+    outputs:
+      # טביעת האצבע (ציבורית) של מפתח ה-test שחתם את ה-APK בריצת signing_validation; ריק בכל ריצה אחרת
+      validation_android_fingerprint: ${{ steps.validation_android_key.outputs.fingerprint }}
     permissions:
       contents: write
       id-token: write
@@ -2341,17 +2395,26 @@ jobs:
           EOF
           echo "Google Calendar credentials file created"
 
+      # ריצת signing_validation: מפתח test זמני שנוצר כאן ומת עם הריצה (לא סוד, לא נשמר)
+      - name: Throw-away test signing key (android)
+        id: validation_android_key
+        if: env.SIGNING_VALIDATION == 'true'
+        uses: ./.github/actions/validation-test-keys
+        with:
+          kind: android
+
       - name: Setup Android signing
         shell: bash
         env:
           ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/app/keystore/otzaria-keystore.jks
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_ANDROID_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_ANDROID_ALIAS || secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_ANDROID_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_ANDROID_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           set -e
           mkdir -p android/app/keystore
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/app/keystore/otzaria-keystore.jks
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/keystore/otzaria-keystore.jks
           chmod 600 android/app/keystore/otzaria-keystore.jks
           
           # Verify keystore file exists
@@ -2406,9 +2469,9 @@ jobs:
       - name: Build Android APK
         env:
           ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/app/keystore/otzaria-keystore.jks
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_ANDROID_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_ANDROID_ALIAS || secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_ANDROID_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
         run: |
           flutter pub get --enforce-lockfile
           # Generate the settings .g.dart files: search index + translation catalog.
@@ -2437,8 +2500,6 @@ jobs:
       - name: Verify the APK signature
         shell: bash
         env:
-          SIGNING_ENVIRONMENT: ${{ vars.SIGNING_ENVIRONMENT }}
-          SIGNING_TEST_FINGERPRINTS_ANDROID: ${{ vars.SIGNING_TEST_FINGERPRINTS_ANDROID }}
         run: python3 tool/signing/cli.py verify-android --apk build/android-release/otzaria-android.apk
 
       - name: Upload apk
@@ -2514,15 +2575,11 @@ jobs:
       - name: Verify the downloaded APK signature
         shell: bash
         env:
-          SIGNING_ENVIRONMENT: ${{ vars.SIGNING_ENVIRONMENT }}
-          SIGNING_TEST_FINGERPRINTS_ANDROID: ${{ vars.SIGNING_TEST_FINGERPRINTS_ANDROID }}
         run: python3 tool/signing/cli.py verify-android --apk android-apk/otzaria-android.apk
 
       - name: Create Android FULL bundle
         shell: bash
         env:
-          SIGNING_ENVIRONMENT: ${{ vars.SIGNING_ENVIRONMENT }}
-          SIGNING_TEST_FINGERPRINTS_ANDROID: ${{ vars.SIGNING_TEST_FINGERPRINTS_ANDROID }}
         run: |
           set -euo pipefail
           BUNDLE_ROOT="full_installer/otzaria-android-full"
@@ -2602,12 +2659,13 @@ jobs:
     if: "!cancelled() && needs.bump_version.result == 'success' && github.event_name != 'release' && github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.build_macos)"
     needs: [bump_version, prepare_release]
     runs-on: macos-latest
+    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.create_release && inputs.signing_validation != true && inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos) && 'production-signing' || '' }}
     permissions:
       contents: write
       id-token: write
       attestations: write
     env:
-      SIGN_MACOS: ${{ github.event_name == 'workflow_dispatch' && secrets.MACOS_SIGNING_P12_BASE64 != '' }}
+      SIGN_MACOS: ${{ github.event_name == 'workflow_dispatch' && (inputs.signing_validation == true || secrets.MACOS_SIGNING_P12_BASE64 != '') }}
       # אחסון יציב בתוך ה-workspace כדי למנוע תקלות rename של rustup
       RUSTUP_HOME: ${{ github.workspace }}/.rustup
       CARGO_HOME:  ${{ github.workspace }}/.cargo
@@ -2788,14 +2846,19 @@ jobs:
 
       # חתימת קוד (docs/security/code-signing.md): הזהות נטענת ל-Keychain זמני רק כשהסוד
       # קיים. בלעדיו נשארים בחתימת ה-ad-hoc הקיימת, בדיוק כמו קודם.
+      # ריצת signing_validation: מפתח test זמני שנוצר כאן ומת עם הריצה (לא סוד, לא נשמר)
+      - name: Throw-away test signing key (macos)
+        if: env.SIGNING_VALIDATION == 'true'
+        uses: ./.github/actions/validation-test-keys
+        with:
+          kind: macos
+
       - name: Import the macOS signing identity
         if: env.SIGN_MACOS == 'true'
         shell: bash
         env:
-          MACOS_SIGNING_P12_BASE64: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
-          MACOS_SIGNING_P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
-          SIGNING_ENVIRONMENT: ${{ vars.SIGNING_ENVIRONMENT }}
-          SIGNING_TEST_FINGERPRINTS_MACOS: ${{ vars.SIGNING_TEST_FINGERPRINTS_MACOS }}
+          MACOS_SIGNING_P12_BASE64: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_MACOS_P12_BASE64 || secrets.MACOS_SIGNING_P12_BASE64 }}
+          MACOS_SIGNING_P12_PASSWORD: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_MACOS_P12_PASSWORD || secrets.MACOS_SIGNING_P12_PASSWORD }}
         run: |
           set -euo pipefail
           # bash 3.2 on macOS has no mapfile
@@ -3056,12 +3119,13 @@ jobs:
       needs.build_windows.result == 'success'
     needs: [bump_version, prepare_release, build_windows, build_windows_arm64, build_library_assets]
     runs-on: windows-2025
+    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.create_release && inputs.signing_validation != true && inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos) && 'production-signing' || '' }}
     permissions:
       contents: write
       id-token: write
       attestations: write
     env:
-      SIGN_WINDOWS: ${{ github.event_name == 'workflow_dispatch' && secrets.WINDOWS_SIGNING_PFX_BASE64 != '' }}
+      SIGN_WINDOWS: ${{ github.event_name == 'workflow_dispatch' && (inputs.signing_validation == true || secrets.WINDOWS_SIGNING_PFX_BASE64 != '') }}
 
     steps:
       - name: Clone repository
@@ -3147,14 +3211,19 @@ jobs:
       # חתימת קוד (docs/security/code-signing.md): רצה רק כשהסוד קיים (הרצה ידנית
       # עם מפתחות החתימה). בלעדיו הבנייה זהה לקודמת. התעודה נטענת לחנות זמנית
       # בלי אפשרות ייצוא ומוסרת בסוף (remove_certificate), גם בכישלון.
+      # ריצת signing_validation: מפתח test זמני שנוצר כאן ומת עם הריצה (לא סוד, לא נשמר)
+      - name: Throw-away test signing key (windows)
+        if: env.SIGNING_VALIDATION == 'true'
+        uses: ./.github/actions/validation-test-keys
+        with:
+          kind: windows
+
       - name: Import the Windows signing certificate
         if: env.SIGN_WINDOWS == 'true'
         shell: pwsh
         env:
-          WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
-          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
-          SIGNING_ENVIRONMENT: ${{ vars.SIGNING_ENVIRONMENT }}
-          SIGNING_TEST_FINGERPRINTS_WINDOWS: ${{ vars.SIGNING_TEST_FINGERPRINTS_WINDOWS }}
+          WINDOWS_SIGNING_PFX_BASE64: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_WINDOWS_PFX_BASE64 || secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_WINDOWS_PFX_PASSWORD || secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
         run: |
           $fingerprints = @(python tool/signing/cli.py authorized --purpose windows --require)
           if ($LASTEXITCODE -ne 0) { throw 'no authorized Windows signing key in the keyring' }
@@ -3499,12 +3568,13 @@ jobs:
       url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.prepare_release.outputs.tag }}
     needs: [bump_version, prepare_release, build_windows, build_windows_arm64, build_linux, build_library_assets, build_android, build_android_full, build_macos, build_windows_installer, update_packages_windows, update_packages_linux, update_packages_macos]
     runs-on: ubuntu-latest
+    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.create_release && inputs.signing_validation != true && inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos) && 'production-signing' || '' }}
     permissions:
       contents: write
       id-token: write
       attestations: write
     env:
-      SIGN_RELEASE: ${{ github.event_name == 'workflow_dispatch' && secrets.RELEASE_GPG_PRIVATE_SUBKEY != '' }}
+      SIGN_RELEASE: ${{ github.event_name == 'workflow_dispatch' && (inputs.signing_validation == true || secrets.RELEASE_GPG_PRIVATE_SUBKEY != '') }}
 
     steps:
       - name: Clone repository
@@ -3569,7 +3639,9 @@ jobs:
       # הנכס הזה, ואין שום סיבה שנכס פגום יבטל release שלם.
       - name: Generate release manifest
         id: release_manifest
-        continue-on-error: true
+        # חובה בשחרור חתום (מסייע ההורדה קורא אותו, והוא נחתם): כישלון עוצר את השחרור.
+        # בריצה בלי חתימה הוא נשאר רכיב רשות, כפי שהיה.
+        continue-on-error: ${{ env.SIGN_RELEASE != 'true' }}
         env:
           RELEASE_TAG: ${{ needs.prepare_release.outputs.tag }}
           RELEASE_VERSION: ${{ needs.prepare_release.outputs.version }}
@@ -3590,7 +3662,7 @@ jobs:
           cat release-files/otzaria-release-manifest.json
 
       - name: Warn when the release manifest is missing
-        if: steps.release_manifest.outcome != 'success'
+        if: steps.release_manifest.outcome != 'success' && env.SIGN_RELEASE != 'true'
         run: |
           rm -f release-files/otzaria-release-manifest.json
           echo "::warning::הגנרטור של מניפסט ה-release נכשל - השחרור יוצא בלעדיו, ומסייע ההורדה יציג שגיאה ידידותית במקום רשימת רכיבים"
@@ -3608,61 +3680,28 @@ jobs:
       # מניפסט נכסים מפורט, חתימות OpenPGP למניפסטים, SHA256SUMS חתום, מפתח ציבורי ו-VERIFY.md.
       # הכול מרשומות ה-jobs (שם, גודל, sha256) — בלי להוריד את הנכסים. המניפסט הקיים
       # otzaria-release-manifest.json נשאר כמות שהוא (צרכן: מסייע ההורדה) ומקבל רק .asc.
+      # ריצת signing_validation: מפתח test זמני שנוצר כאן ומת עם הריצה (לא סוד, לא נשמר)
+      - name: Throw-away test signing key (release)
+        if: env.SIGNING_VALIDATION == 'true'
+        uses: ./.github/actions/validation-test-keys
+        with:
+          kind: release
+
       - name: Sign the release manifests and publish the verification files
         if: env.SIGN_RELEASE == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_GPG_PRIVATE_SUBKEY: ${{ secrets.RELEASE_GPG_PRIVATE_SUBKEY }}
-          RELEASE_GPG_PASSPHRASE: ${{ secrets.RELEASE_GPG_PASSPHRASE }}
-          SIGNING_ENVIRONMENT: ${{ vars.SIGNING_ENVIRONMENT }}
-          SIGNING_TEST_FINGERPRINTS_RELEASE_MANIFEST: ${{ vars.SIGNING_TEST_FINGERPRINTS_RELEASE_MANIFEST }}
+          RELEASE_GPG_PRIVATE_SUBKEY: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_RELEASE_GPG_SUBKEY || secrets.RELEASE_GPG_PRIVATE_SUBKEY }}
+          RELEASE_GPG_PASSPHRASE: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_RELEASE_GPG_PASSPHRASE || secrets.RELEASE_GPG_PASSPHRASE }}
           RELEASE_ID: ${{ needs.prepare_release.outputs.release_id }}
           RELEASE_TAG: ${{ needs.prepare_release.outputs.tag }}
           SOURCE_COMMIT: ${{ needs.bump_version.outputs.sha }}
           TRIGGER_COMMIT: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/release-signing"
-          mkdir -p "$out"
-          cli=(python3 tool/signing/release/cli.py)
-          common=(--repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --source-commit "$SOURCE_COMMIT"
-                  --trigger-commit "$TRIGGER_COMMIT" --run-id "$GITHUB_RUN_ID" --workflow-ref "$GITHUB_WORKFLOW_REF")
-          records=(release-records "$RUNNER_TEMP/manifest-record")
-          [ -s tool/signing/keys/otzaria-release-signing-key.asc ] \
-            || { echo "::error::tool/signing/keys/otzaria-release-signing-key.asc (the public release key) is missing"; exit 1; }
-
-          # 1. detailed assets manifest, then detached signatures for both manifests
-          "${cli[@]}" build --only manifest --records "${records[@]}" --out "$out" "${common[@]}"
-          to_sign=("$out/otzaria-release-assets.json")
-          if [ -f release-files/otzaria-release-manifest.json ]; then
-            cp release-files/otzaria-release-manifest.json "$out/"
-            to_sign+=("$out/otzaria-release-manifest.json")
-          fi
-          "${cli[@]}" sign "${to_sign[@]}"
-
-          # 2. public key and VERIFY.md; upload the new files and record them
-          cp tool/signing/keys/otzaria-release-signing-key.asc "$out/"
-          "${cli[@]}" verify-doc --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --out "$out/VERIFY.md"
-          uploads=("$out/otzaria-release-assets.json" "$out/otzaria-release-assets.json.asc"
-                   "$out/otzaria-release-signing-key.asc" "$out/VERIFY.md")
-          [ ! -f "$out/otzaria-release-manifest.json.asc" ] || uploads+=("$out/otzaria-release-manifest.json.asc")
-          bash tool/release/upload_release_assets.sh "$RELEASE_ID" "$RUNNER_TEMP/signing-record-1" "${uploads[@]}"
-
-          # 3. SHA256SUMS over everything uploaded so far, signed, uploaded
-          records+=("$RUNNER_TEMP/signing-record-1")
-          "${cli[@]}" build --only sums --records "${records[@]}" --out "$out" "${common[@]}"
-          "${cli[@]}" sign "$out/SHA256SUMS"
-          bash tool/release/upload_release_assets.sh "$RELEASE_ID" "$RUNNER_TEMP/signing-record-2" \
-            "$out/SHA256SUMS" "$out/SHA256SUMS.asc"
-          records+=("$RUNNER_TEMP/signing-record-2")
-
-          # 4. what a user will do: verify the signed files against the pinned key
-          "${cli[@]}" verify --dir "$out"
-
-          # 5. every asset in the draft must match the records, as GitHub itself computed it
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" --jq '.[]' | jq -s . > "$RUNNER_TEMP/draft-assets.json"
-          "${cli[@]}" check-draft --records "${records[@]}" --github-assets "$RUNNER_TEMP/draft-assets.json"
+          RECORDS: release-records ${{ runner.temp }}/manifest-record
+          LEGACY_MANIFEST: release-files/otzaria-release-manifest.json
+        # אותו סקריפט שרץ בבדיקת e2e האמיתית (signing_e2e_validation.yml)
+        run: bash tool/signing/release/sign_and_upload.sh
 
       - name: Attest the signed manifests and verification files
         if: env.SIGN_RELEASE == 'true' && vars.ATTESTATIONS != 'off'
@@ -3977,8 +4016,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.prepare_release.outputs.release_id }}
-          SIGNING_ENVIRONMENT: ${{ vars.SIGNING_ENVIRONMENT }}
-          SIGNING_TEST_FINGERPRINTS_ANDROID: ${{ vars.SIGNING_TEST_FINGERPRINTS_ANDROID }}
         run: |
           set -euo pipefail
           python3 tool/signing/release/cli.py fetch-asset --release-id "$RELEASE_ID" --repository "$GITHUB_REPOSITORY" \
@@ -3994,23 +4031,41 @@ jobs:
           SOURCE_COMMIT: ${{ needs.bump_version.outputs.sha }}
           TRIGGER_COMMIT: ${{ github.sha }}
           RUN_REF: ${{ github.ref }}
-          SIGNING_ENVIRONMENT: ${{ vars.SIGNING_ENVIRONMENT }}
-          SIGNING_TEST_FINGERPRINTS_RELEASE_MANIFEST: ${{ vars.SIGNING_TEST_FINGERPRINTS_RELEASE_MANIFEST }}
+          ARM64_RESULT: ${{ needs.build_windows_arm64.result }}
+          SIGNING_TEST_FINGERPRINTS_ANDROID: ${{ needs.build_android.outputs.validation_android_fingerprint }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=200 origin "$TRIGGER_COMMIT" >/dev/null 2>&1 || true
+          # שני ה-commits נדרשים להוכחת commit הבנייה (שחזור העלאת הגרסה והשוואת עצים)
+          git fetch --no-tags --depth=3 origin "$SOURCE_COMMIT" "$TRIGGER_COMMIT"
           records=(release-records "$RUNNER_TEMP/manifest-record")
           for extra in signing-record-1 signing-record-2; do
             [ ! -d "$RUNNER_TEMP/$extra" ] || records+=("$RUNNER_TEMP/$extra")
           done
+          arm64=false; [ "$ARM64_RESULT" != success ] || arm64=true
+          pip install --require-hashes -r tool/signing/requirements-attest.txt
           python3 tool/signing/release/cli.py gate --repository "$GITHUB_REPOSITORY" --release-id "$RELEASE_ID" \
             --tag "$RELEASE_TAG" --trigger-commit "$TRIGGER_COMMIT" --source-commit "$SOURCE_COMMIT" \
-            --run-id "$GITHUB_RUN_ID" --ref "$RUN_REF" --records "${records[@]}"
+            --run-id "$GITHUB_RUN_ID" --ref "$RUN_REF" --records "${records[@]}" \
+            --validation "$SIGNING_VALIDATION" --windows-arm64 "$arm64" --repository-id "$GITHUB_REPOSITORY_ID" \
+            --verified-out "$RUNNER_TEMP/verified-assets.json"
 
       # GITHUB_TOKEN בכוונה: אירוע ה-published שלו אינו מפעיל workflows, ולכן
       # ההכרזה היחידה היא announce_release שבריצה הזו.
+      # רק מה שהשער אימת מתפרסם: לפני הפרסום הרשימה והגיבובים של הטיוטה נבדקים שוב מול verified-assets.json
+      # (נכס שהוחלף אחרי האימות חוסם), ואחרי הפרסום נבדק שמה שפורסם זהה, ואם ה-Releases של המאגר
+      # בלתי ניתנים לשינוי (Immutable) זה מדווח.
+      - name: Re-check the draft immediately before publishing
+        if: env.SIGNING_VALIDATION != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.prepare_release.outputs.release_id }}
+        run: |
+          python3 tool/signing/release/cli.py recheck --repository "$GITHUB_REPOSITORY" --release-id "$RELEASE_ID" \
+            --verified "$RUNNER_TEMP/verified-assets.json" --expect-draft true
+
       - name: Publish the release
         id: publish
+        if: env.SIGNING_VALIDATION != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.prepare_release.outputs.release_id }}
@@ -4019,8 +4074,40 @@ jobs:
           python3 tool/release/latest_release_policy.py --publish "$RELEASE_ID" \
             --title "$RELEASE_TITLE" --body-file release-body.md
 
+      - name: Verify the published release is exactly what the gate verified
+        if: env.SIGNING_VALIDATION != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.prepare_release.outputs.release_id }}
+        run: |
+          python3 tool/signing/release/cli.py recheck --repository "$GITHUB_REPOSITORY" --release-id "$RELEASE_ID" \
+            --verified "$RUNNER_TEMP/verified-assets.json" --expect-draft false
+
+      # ריצת signing_validation: הוכחה שלא פורסם דבר, ואז מחיקת הטיוטה
+      - name: Prove that nothing was published (signing validation)
+        if: env.SIGNING_VALIDATION == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.prepare_release.outputs.release_id }}
+          RELEASE_TAG: ${{ needs.prepare_release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 tool/signing/release/cli.py recheck --repository "$GITHUB_REPOSITORY" --release-id "$RELEASE_ID" \
+            --verified "$RUNNER_TEMP/verified-assets.json" --expect-draft true
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "::error::a tag $RELEASE_TAG exists: something published"; exit 1
+          fi
+          echo "::notice::signing validation passed: the release $RELEASE_TAG is still a draft, no tag exists, nothing was published"
+
+      - name: Delete the validation draft
+        if: always() && env.SIGNING_VALIDATION == 'true' && needs.prepare_release.outputs.release_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.prepare_release.outputs.release_id }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" || true
+
   trigger_google_play_deploy:
-    if: "!cancelled() && needs.create_release.result == 'success' && needs.create_release.outputs.is_latest == 'true' && github.event_name != 'release' && github.event_name != 'pull_request'"
+    if: "!cancelled() && inputs.signing_validation != true && needs.create_release.result == 'success' && needs.create_release.outputs.is_latest == 'true' && github.event_name != 'release' && github.event_name != 'pull_request'"
     needs: [bump_version, create_release]
     uses: ./.github/workflows/deploy-google-play.yml
     with:
@@ -4028,7 +4115,7 @@ jobs:
     secrets: inherit
 
   trigger_app_store_deploy:
-    if: "!cancelled() && needs.create_release.result == 'success' && needs.create_release.outputs.is_latest == 'true' && github.event_name != 'release' && github.event_name != 'pull_request'"
+    if: "!cancelled() && inputs.signing_validation != true && needs.create_release.result == 'success' && needs.create_release.outputs.is_latest == 'true' && github.event_name != 'release' && github.event_name != 'pull_request'"
     needs: [bump_version, create_release]
     uses: ./.github/workflows/deploy-app-store.yml
     with:
@@ -4037,7 +4124,7 @@ jobs:
 
   # לא פעיל עד שמוגדר המשתנה MSSTORE_PRODUCT_ID במאגר.
   trigger_microsoft_store_deploy:
-    if: "!cancelled() && vars.MSSTORE_PRODUCT_ID != '' && needs.build_windows.result == 'success' && needs.create_release.result == 'success' && needs.create_release.outputs.is_latest == 'true' && github.event_name != 'release' && github.event_name != 'pull_request'"
+    if: "!cancelled() && inputs.signing_validation != true && vars.MSSTORE_PRODUCT_ID != '' && needs.build_windows.result == 'success' && needs.create_release.result == 'success' && needs.create_release.outputs.is_latest == 'true' && github.event_name != 'release' && github.event_name != 'pull_request'"
     needs: [bump_version, build_windows, create_release]
     uses: ./.github/workflows/deploy-microsoft-store.yml
     with:
@@ -4049,8 +4136,8 @@ jobs:
     needs: [bump_version, create_release]
     if: >-
       always() &&
-      (github.event_name == 'release' ||
-       (github.event_name == 'workflow_dispatch' && inputs.announce_release &&
+      ((github.event_name == 'release' && !startsWith(github.event.release.tag_name, 'signing-validation-')) ||
+       (github.event_name == 'workflow_dispatch' && inputs.announce_release && inputs.signing_validation != true &&
         needs.create_release.result == 'success' &&
         needs.create_release.outputs.is_latest == 'true'))
     runs-on: ubuntu-latest
