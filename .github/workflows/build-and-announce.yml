@@ -4123,6 +4123,12 @@ jobs:
   trigger_microsoft_store_deploy:
     if: "!cancelled() && inputs.signing_validation != true && vars.MSSTORE_PRODUCT_ID != '' && needs.build_windows.result == 'success' && needs.create_release.result == 'success' && needs.create_release.outputs.is_latest == 'true' && github.event_name != 'release' && github.event_name != 'pull_request'"
     needs: [bump_version, build_windows, create_release]
+    # deploy-microsoft-store.yml asks for `actions: read`; the caller's workflow-level token (contents: write
+    # only) does not include it, which makes GitHub refuse the whole workflow at startup ("startup_failure")
+    # in repositories where that is enforced. Least privilege, spelled out.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/deploy-microsoft-store.yml
     with:
       ref: ${{ needs.bump_version.outputs.sha }}
