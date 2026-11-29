@@ -2499,7 +2499,6 @@ jobs:
       # בחתימת v2/v3, לפני שהוא נארז ל-FULL ומועלה. כישלון חוסם את הבנייה.
       - name: Verify the APK signature
         shell: bash
-        env:
         run: python3 tool/signing/cli.py verify-android --apk build/android-release/otzaria-android.apk
 
       - name: Upload apk
@@ -2574,12 +2573,10 @@ jobs:
 
       - name: Verify the downloaded APK signature
         shell: bash
-        env:
         run: python3 tool/signing/cli.py verify-android --apk android-apk/otzaria-android.apk
 
       - name: Create Android FULL bundle
         shell: bash
-        env:
         run: |
           set -euo pipefail
           BUNDLE_ROOT="full_installer/otzaria-android-full"

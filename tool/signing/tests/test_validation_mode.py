@@ -124,6 +124,20 @@ class ValidationModeCannotPublishTest(unittest.TestCase):
         self.assertFalse(X.truthy(X.render(JOBS["prepare_release"]["env"]["CREATE_RELEASE"], context(validation=False, create_release=False))))
 
 
+class WorkflowShapeTest(unittest.TestCase):
+    """GitHub rejects what PyYAML accepts: an empty `env:` ("Unexpected value ''") broke the first dispatch."""
+
+    def test_no_job_or_step_has_an_empty_mapping_key(self):
+        for name, job in JOBS.items():
+            for key in ("env", "with", "permissions", "outputs"):
+                if key in job:
+                    self.assertTrue(job[key], f"{name}.{key} is empty")
+            for step in job.get("steps", []):
+                for key in ("env", "with"):
+                    if key in step:
+                        self.assertTrue(step[key], f"{name}: step {step.get('name')!r} has an empty {key}")
+
+
 class SigningModeTest(unittest.TestCase):
     def test_the_mode_comes_from_the_inputs_never_from_a_repository_variable(self):
         text = WORKFLOW.read_text(encoding="utf-8")
