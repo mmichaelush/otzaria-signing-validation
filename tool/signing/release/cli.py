@@ -324,6 +324,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
         windows_arm64=args.windows_arm64 == "true",
         native_fingerprints=_native_fingerprints(),
         verified_out=Path(args.verified_out) if args.verified_out else None,
+        required_records=args.required_records,
     )
     for line in lines:
         print(line)
@@ -450,6 +451,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--windows-arm64", default="true", choices=("true", "false"), help="was the Windows ARM64 build part of this run?")
     p.add_argument("--trusted-root", help="Sigstore trusted_root.json for offline verification (default: the TUF root)")
     p.add_argument("--verified-out", help="write the verified asset digests here (for the publish-time re-check)")
+    p.add_argument("--required-records", nargs="*", help="record names that must exist (default: the official build matrix)")
     p.set_defaults(func=cmd_gate)
 
     p = sub.add_parser("policy-check", help="may this run sign / create an official release?")

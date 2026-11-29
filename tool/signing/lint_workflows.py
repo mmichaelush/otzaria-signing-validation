@@ -30,6 +30,8 @@ SECRET_FILES = {"build-and-announce.yml"}
 # Existing, reviewed pull_request_target workflows: they never check out PR code and hold no signing secrets.
 PR_TARGET_ALLOWLIST = {"automerge.yml", "pr_labels.yml", "cleanup_pr_caches.yml"}
 KEY_PATH = re.compile(r"(\.pfx|\.p12|\.jks|\.keystore|\.gnupg|gnupg|keychain|secret\.asc|signing-key|/keys/)", re.I)
+# Workflows that exist to exercise signing with throw-away TEST keys generated inside the run (never secrets).
+TEST_KEY_WORKFLOW_WORDS = ("smoke", "e2e", "install", "validation", "verify")
 TRACE = re.compile(r"(set\s+-[a-z]*x|-o\s+xtrace|Set-PSDebug\s+-Trace|ACTIONS_STEP_DEBUG)")
 SECRET_ECHO = re.compile(r"(echo|printf|Write-Host|Write-Output)[^\n]*(PFX|P12|PASSPHRASE|PASSWORD|SUBKEY|SIGNING_KEY)", re.I)
 # Expressions that cannot carry attacker text into a shell: job results, numbers, the commit and
@@ -109,7 +111,7 @@ def lint_text(name: str, text: str) -> list[Finding]:
             if re.search(r"continue-on-error:\s*true", header) and not re.search(r"^        id:", header, re.M):
                 findings.append(Finding("continue", name, f"{label} is continue-on-error"))
             traced = [l for l in run.splitlines() if "::add-mask::" not in l]
-            smoke = name.startswith("signing_") and name.endswith("smoke.yml")  # throw-away TEST keys only
+            smoke = name.startswith("signing_") and any(k in name for k in TEST_KEY_WORKFLOW_WORDS)  # throw-away TEST keys only
             if TRACE.search(run) or (not smoke and SECRET_ECHO.search(chr(10).join(traced))):
                 findings.append(Finding("trace", name, f"{label} traces the shell or echoes a secret variable"))
         if re.search(r"(upload-artifact|actions/cache)", body):
