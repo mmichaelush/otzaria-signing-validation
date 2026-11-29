@@ -2,14 +2,15 @@ name: envtest
 on:
   push:
     branches: [envtest]
+env:
+  VALIDATE: 'true'
 jobs:
-  empty:
+  ctx:
     runs-on: ubuntu-latest
-    environment: ${{ github.event_name == 'workflow_dispatch' && 'production-signing' || '' }}
     steps:
-      - run: echo "ran with empty environment expression"
-  named:
-    runs-on: ubuntu-latest
-    environment: ${{ github.event_name == 'workflow_dispatch' && 'production-signing' || 'unsigned-builds' }}
-    steps:
-      - run: echo "ran with fallback environment name"
+      - run: echo "FOO=from-github-env" >> "$GITHUB_ENV"
+      - name: read env context in step env
+        env:
+          X: ${{ env.VALIDATE == 'true' && env.FOO || 'fallback' }}
+          Y: ${{ env.VALIDATE == 'true' && env.NOPE || 'fallback' }}
+        run: echo "X=$X Y=$Y"
