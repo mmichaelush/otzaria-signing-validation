@@ -189,15 +189,29 @@ def run_gate(
     warning_days: list[int],
     today: date,
     workdir: Path,
-    changed_files=None,
+    verifier=None,
+    repository_id: str = "",
+    workflow_path: str | None = None,
+    validation: bool = False,
+    windows_arm64: bool = True,
+    native_fingerprints: dict[str, set[str]] | None = None,
+    reproduce=None,
+    repo_dir: Path | None = None,
+    verified_out: Path | None = None,
+    required_records: list[str] | None = None,
 ) -> tuple[int, list[str]]:
-    """Runs every release check; returns (exit code, annotation lines). Pure of `gh` when
-    `github` is a fake, which is how it is tested."""
+    """Runs every release check; returns (exit code, annotation lines). Pure of `gh` and of the
+    network when `github` and `verifier` are fakes, which is how it is tested."""
     from signing.release import gate as G
+    from signing.release.attestation import Expected
 
     findings: list[G.Finding] = []
     records = assets_mod.load_records(record_dirs)
     draft = github.list_assets()
+    findings += G.check_required_records(
+        assets_mod.record_names(record_dirs),
+        assets_mod.required_records(windows_arm64=windows_arm64) if required_records is None else required_records,
+    )
     findings += G.check_signature_files(draft)
     findings += [G.Finding("record-mismatch", p) for p in sums_mod.compare_with_github(records, draft)]
 
@@ -222,22 +236,59 @@ def run_gate(
             )
         except (ValueError, OSError, SigningError) as error:
             findings.append(G.Finding("manifest-mismatch", f"unreadable signed manifest: {error}"))
-    findings += G.check_source_commit(trigger_commit, source_commit, changed_files=changed_files)
-    findings += G.check_attestations(
-        records,
-        github.attestations,
+    findings += G.check_source_commit(trigger_commit, source_commit, reproduce=reproduce, repo=repo_dir)
+
+    # What must be attested is every file of the draft as GitHub itself hashed it, the signature
+    # files and SHA256SUMS included (a file the records do not know is a finding above, and is
+    # still looked up here so it cannot hide).
+    attest_assets = {a.name: a for a in records}
+    for name, asset in by_name.items():
+        digest = str(asset.get("digest", ""))
+        if name not in attest_assets and digest.startswith("sha256:"):
+            attest_assets[name] = assets_mod.Asset(name, int(asset.get("size", 0)), digest[len("sha256:"):])
+    expected = Expected(
         repository=repository,
-        allowed_refs=G.allowed_refs_for(ref),
+        workflow_path=workflow_path or G.WORKFLOW_PATH,
+        allowed_refs=G.allowed_refs_for(ref, validation=validation),
         trigger_commit=trigger_commit,
         run_id=run_id,
+        repository_id=repository_id,
     )
+    verified: dict[str, str] = {}
+    if verifier is None:
+        from signing.release.attestation import make_verifier
+
+        verifier = make_verifier()
+    findings += G.check_attestations(
+        sorted(attest_assets.values(), key=lambda a: a.name), github.attestations, expected, verifier, verified=verified
+    )
+    findings += G.check_native_signatures(records, G.load_evidence(record_dirs), native_fingerprints or {})
     findings += G.check_key_validity(keyring, today, warning_days)
     allowed, lines = G.decide(findings, mode)
+    if verified_out is not None:
+        verified_out.write_text(
+            json.dumps({"releaseAssets": {n: by_name[n].get("digest") for n in sorted(by_name)}, "attested": verified},
+                       indent=2, sort_keys=True) + "\n",
+            encoding="utf-8", newline="\n",
+        )
     lines.append(
         f"release gate ({mode} mode): {len(findings)} finding(s), "
         + ("publication allowed" if allowed else "PUBLICATION BLOCKED")
     )
     return (0 if allowed else 1), lines
+
+
+def _native_fingerprints() -> dict[str, set[str]]:
+    from signing import cli as root_cli
+
+    mapping = {"authenticode": "windows", "rpm": "linux-rpm", "apk-v2-v3": "android", "codesign": "macos"}
+    result: dict[str, set[str]] = {}
+    for method, purpose in mapping.items():
+        try:
+            result[method] = root_cli.authorized(purpose)
+        except SigningError:
+            result[method] = set()
+    return result
 
 
 def cmd_gate(args: argparse.Namespace) -> int:
@@ -246,6 +297,11 @@ def cmd_gate(args: argparse.Namespace) -> int:
     from signing.release.github_api import GitHub
 
     policy = load_policy()
+    verifier = None
+    if args.trusted_root:
+        from signing.release.attestation import make_verifier
+
+        verifier = make_verifier(Path(args.trusted_root))
     code, lines = run_gate(
         github=GitHub(args.repository, args.release_id),
         repository=args.repository,
@@ -261,6 +317,13 @@ def cmd_gate(args: argparse.Namespace) -> int:
         warning_days=policy["expiryWarningDays"],
         today=date.today(),
         workdir=Path(tempfile.mkdtemp(prefix="otzaria-gate-")),
+        verifier=verifier,
+        repository_id=args.repository_id,
+        workflow_path=args.workflow_path,
+        validation=args.validation == "true",
+        windows_arm64=args.windows_arm64 == "true",
+        native_fingerprints=_native_fingerprints(),
+        verified_out=Path(args.verified_out) if args.verified_out else None,
     )
     for line in lines:
         print(line)
@@ -282,12 +345,31 @@ def cmd_policy_check(args: argparse.Namespace) -> int:
             "linux-rpm": args.linux == "true",
             "release-manifest": args.release == "true",
         },
+        validation=args.validation == "true",
+        repository=args.repository,
+        signing_environment=args.signing_environment,
     )
     allowed, lines = G.decide(findings, mode)
     for line in lines:
         print(line)
     print(f"signing run policy ({mode} mode): {'ok' if allowed else 'BLOCKED'}")
     return 0 if allowed else 1
+
+
+def cmd_check_source(args: argparse.Namespace) -> int:
+    from signing.release import gate as G
+
+    findings = G.check_source_commit(args.trigger_commit, args.source_commit, repo=Path(args.repo))
+    for finding in findings:
+        print(f"::error::{finding}")
+    print("source commit: " + ("is the triggering commit plus the version bump" if not findings else "NOT VERIFIED"))
+    return 1 if findings else 0
+
+
+def cmd_required_records(args: argparse.Namespace) -> int:
+    for name in assets_mod.required_records(windows_arm64=args.windows_arm64 == "true"):
+        print(name)
+    return 0
 
 
 def cmd_fetch_asset(args: argparse.Namespace) -> int:
@@ -362,6 +444,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ref", required=True)
     p.add_argument("--records", nargs="+", required=True)
     p.add_argument("--mode", choices=("report", "enforce"), help="default: enforcement.mode of policy.json")
+    p.add_argument("--validation", default="false", choices=("true", "false"), help="signing-validation run (any ref, test keys)")
+    p.add_argument("--workflow-path", help="default: the release workflow")
+    p.add_argument("--repository-id", default="", help="numeric GITHUB_REPOSITORY_ID the attestations must name")
+    p.add_argument("--windows-arm64", default="true", choices=("true", "false"), help="was the Windows ARM64 build part of this run?")
+    p.add_argument("--trusted-root", help="Sigstore trusted_root.json for offline verification (default: the TUF root)")
+    p.add_argument("--verified-out", help="write the verified asset digests here (for the publish-time re-check)")
     p.set_defaults(func=cmd_gate)
 
     p = sub.add_parser("policy-check", help="may this run sign / create an official release?")
@@ -371,7 +459,20 @@ def main(argv: list[str] | None = None) -> int:
     for group in ("windows", "macos", "linux", "release"):
         p.add_argument(f"--{group}", default="false", choices=("true", "false"), help=f"is the {group} signing secret configured?")
     p.add_argument("--mode", choices=("report", "enforce"))
+    p.add_argument("--validation", default="false", choices=("true", "false"))
+    p.add_argument("--repository", default="")
+    p.add_argument("--signing-environment", default="production", choices=("production", "test"))
     p.set_defaults(func=cmd_policy_check)
+
+    p = sub.add_parser("check-source", help="is the built commit the triggering commit plus the version bump?")
+    p.add_argument("--trigger-commit", required=True)
+    p.add_argument("--source-commit", required=True)
+    p.add_argument("--repo", default=".")
+    p.set_defaults(func=cmd_check_source)
+
+    p = sub.add_parser("required-records", help="print the build records an official release must have")
+    p.add_argument("--windows-arm64", default="true", choices=("true", "false"))
+    p.set_defaults(func=cmd_required_records)
 
     p = sub.add_parser("fetch-asset", help="download one asset of the draft release by name")
     p.add_argument("--repository", required=True)
