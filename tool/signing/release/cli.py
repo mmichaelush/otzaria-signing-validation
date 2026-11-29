@@ -199,6 +199,7 @@ def run_gate(
     repo_dir: Path | None = None,
     verified_out: Path | None = None,
     required_records: list[str] | None = None,
+    run_attempt: int = 1,
 ) -> tuple[int, list[str]]:
     """Runs every release check; returns (exit code, annotation lines). Pure of `gh` and of the
     network when `github` and `verifier` are fakes, which is how it is tested."""
@@ -253,6 +254,7 @@ def run_gate(
         trigger_commit=trigger_commit,
         run_id=run_id,
         repository_id=repository_id,
+        run_attempt=run_attempt,
     )
     verified: dict[str, str] = {}
     if verifier is None:
@@ -325,6 +327,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
         native_fingerprints=_native_fingerprints(),
         verified_out=Path(args.verified_out) if args.verified_out else None,
         required_records=args.required_records,
+        run_attempt=int(args.run_attempt),
     )
     for line in lines:
         print(line)
@@ -451,6 +454,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--windows-arm64", default="true", choices=("true", "false"), help="was the Windows ARM64 build part of this run?")
     p.add_argument("--trusted-root", help="Sigstore trusted_root.json for offline verification (default: the TUF root)")
     p.add_argument("--verified-out", help="write the verified asset digests here (for the publish-time re-check)")
+    p.add_argument("--run-attempt", default=os.environ.get("GITHUB_RUN_ATTEMPT", "1"), help="attempts 1..N of the run are accepted")
     p.add_argument("--required-records", nargs="*", help="record names that must exist (default: the official build matrix)")
     p.set_defaults(func=cmd_gate)
 

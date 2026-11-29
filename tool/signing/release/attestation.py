@@ -30,9 +30,6 @@ STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 DSSE_PAYLOAD_TYPE = "application/vnd.in-toto+json"
 ISSUER = "https://token.actions.githubusercontent.com"
 
-# Fulcio OIDs (https://github.com/sigstore/fulcio/blob/main/docs/oid-info.md)
-_OID_RUN_INVOCATION_URI = "1.3.6.1.4.1.57264.1.21"
-
 
 @dataclass(frozen=True)
 class Expected:
@@ -45,6 +42,7 @@ class Expected:
     run_id: str
     repository_id: str = ""  # numeric GITHUB_REPOSITORY_ID; empty = not checked
     runner_environment: str = "github-hosted"  # "" = not checked
+    run_attempt: int = 1  # GITHUB_RUN_ATTEMPT: attestations of attempts 1..N of this run are accepted
 
 
 class AttestationError(Exception):
@@ -100,21 +98,7 @@ def make_verifier(trusted_root: Path | None = None) -> SigstoreVerifier:
 def build_policy(expected: Expected):
     """The certificate-identity policy; every part must hold (AllOf)."""
     _, _, policy = _load_sigstore()
-    from cryptography.x509 import ObjectIdentifier
-
     repo_url = f"https://github.com/{expected.repository}"
-
-    class RunInvocation(policy.VerificationPolicy):
-        """`.../actions/runs/<id>/attempts/<n>`: the attempt changes on a re-run, the run id does not."""
-
-        def verify(self, cert) -> None:
-            try:
-                value = cert.extensions.get_extension_for_oid(ObjectIdentifier(_OID_RUN_INVOCATION_URI)).value.value.decode()
-            except Exception as error:  # noqa: BLE001
-                raise policy.VerificationError("certificate has no run invocation URI") from error
-            prefix = f"{repo_url}/actions/runs/{expected.run_id}/"
-            if not value.startswith(prefix):
-                raise policy.VerificationError(f"made in another run ({value}), expected {prefix}")
 
     parts = [
         policy.OIDCIssuerV2(ISSUER),
@@ -127,7 +111,13 @@ def build_policy(expected: Expected):
                 for ref in expected.allowed_refs
             ]
         ),
-        RunInvocation(),
+        # the attempt changes on "Re-run failed jobs"; the run id does not: any attempt of THIS run
+        policy.AnyOf(
+            [
+                policy.OIDCRunInvocationURI(f"{repo_url}/actions/runs/{expected.run_id}/attempts/{n}")
+                for n in range(1, max(1, expected.run_attempt) + 1)
+            ]
+        ),
     ]
     if expected.repository_id:
         parts.append(policy.OIDCSourceRepositoryIdentifier(str(expected.repository_id)))
