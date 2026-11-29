@@ -160,7 +160,8 @@ jobs:
           digest=$(sha256sum "$RUNNER_TEMP/release-signing/SHA256SUMS" | cut -d' ' -f1)
           gh api "repos/$GITHUB_REPOSITORY/attestations/sha256:$digest" > "$RUNNER_TEMP/fixtures/attestation-api-response.json"
           cp "$RUNNER_TEMP/release-signing/SHA256SUMS" "$RUNNER_TEMP/fixtures/SHA256SUMS"
-          root=$(find "$HOME/.local/share/sigstore-python" -name trusted_root.json 2>/dev/null | head -1 || true)
+          root=$(find "$HOME/.local/share/sigstore-python" "$HOME/.cache/sigstore-python" -name '*trusted_root.json' 2>/dev/null | head -1 || true)
+          find "$HOME/.local/share/sigstore-python" "$HOME/.cache/sigstore-python" -type f 2>/dev/null | head -20 || true
           [ -z "$root" ] || cp "$root" "$RUNNER_TEMP/fixtures/trusted_root.json"
           printf '{"repository":"%s","workflow":"%s","ref":"%s","commit":"%s","runId":"%s","repositoryId":"%s"}\n' \
             "$GITHUB_REPOSITORY" "$WORKFLOW_PATH" "$GITHUB_REF" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_REPOSITORY_ID" \

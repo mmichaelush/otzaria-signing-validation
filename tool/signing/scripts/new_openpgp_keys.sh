@@ -67,7 +67,10 @@ cleanup() { gpgconf --homedir "$home" --kill all >/dev/null 2>&1 || true; rm -rf
 trap cleanup EXIT
 
 if [ "$mode" = test ]; then
-  : >"$home/pass"; label="Otzaria $title (TEST)"
+  # throw-away key; an empty passphrase unless one is given (a signing-validation run gives a random one,
+  # so the passphrase path of the release signing is exercised too)
+  if [ -n "$passfile" ]; then cp "$passfile" "$home/pass"; else : >"$home/pass"; fi
+  label="Otzaria $title (TEST)"
 else
   cp "$passfile" "$home/pass"; label="Otzaria $title"
 fi
