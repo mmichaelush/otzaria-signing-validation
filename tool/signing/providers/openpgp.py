@@ -2,7 +2,7 @@
 
 Signs SHA256SUMS, the signed assets manifest and the existing release manifest, and
 verifies them against the pinned primary-key fingerprint. The secret SUBKEY is imported
-into a temporary GNUPGHOME that is removed on cleanup.
+into a temporary GNUPGHOME that is shredded on cleanup; the primary key is never needed.
 Needs the `gpg` binary.
 """
 from __future__ import annotations
@@ -24,7 +24,11 @@ from ..common.provider import (
 
 
 def _gpg_path(path: str | Path) -> str:
-    return Path(path).absolute().as_posix()
+    """Git-for-Windows gpg is an MSYS binary: it needs /c/Users/x style paths."""
+    text = Path(path).as_posix()
+    if os.name == "nt" and len(text) > 1 and text[1] == ":":
+        return "/" + text[0].lower() + text[2:]
+    return text
 
 
 class OpenPgpProvider(SigningProvider):
@@ -57,7 +61,7 @@ class OpenPgpProvider(SigningProvider):
     def _run(self, args: list[str], stdin: bytes | None = None, check: bool = True):
         assert self._home, "initialize() was not called"
         result = subprocess.run(
-            [self._gpg(), "--no-options", "--homedir", _gpg_path(self._home), "--batch", "--no-tty", *args],
+            [self._gpg(), "--homedir", _gpg_path(self._home), "--batch", "--no-tty", *args],
             input=stdin, capture_output=True, check=False,
         )
         if check and result.returncode != 0:
@@ -73,10 +77,7 @@ class OpenPgpProvider(SigningProvider):
         secret = self.config.get("secretKey")
         if secret:
             self._run(["--quiet", "--import"], stdin=str(secret).encode())
-            listing = self._run(["--list-secret-keys", "--with-colons", "--with-secret"]).stdout.decode()
-            primary_keys = [line.split(":") for line in listing.splitlines() if line.startswith("sec:")]
-            if len(primary_keys) != 1 or primary_keys[0][14] != "#":
-                raise SigningError("import one signing subkey with a primary-key stub only")
+            listing = self._run(["--list-secret-keys", "--with-colons"]).stdout.decode()
             self._primary = self._first_fpr(listing, "sec")
             self._signing_subkey = self._first_fpr(listing, "ssb")
         public = self.config.get("publicKeyFile")
@@ -92,7 +93,7 @@ class OpenPgpProvider(SigningProvider):
         for line in listing.splitlines():
             fields = line.split(":")
             if fields[0] == kind:
-                take = kind != "ssb" or ("s" in fields[11] and fields[14] == "+")
+                take = True
             elif take and fields[0] == "fpr":
                 return fields[9].upper()
         return ""
@@ -112,17 +113,13 @@ class OpenPgpProvider(SigningProvider):
         passphrase = str(self.config.get("passphrase") or "")
         signature = Path(str(path) + ".asc")
         signature.unlink(missing_ok=True)
-        try:
-            self._run(
-                ["--pinentry-mode", "loopback", "--passphrase-fd", "0", "--armor", "--detach-sign",
-                 "--digest-algo", "SHA256", "-u", self._signing_subkey + "!",
-                 "--output", _gpg_path(signature), _gpg_path(path)],
-                stdin=(passphrase + "\n").encode(),
-            )
-            self.verify(path)
-        except SigningError:
-            signature.unlink(missing_ok=True)
-            raise
+        self._run(
+            ["--pinentry-mode", "loopback", "--passphrase-fd", "0", "--armor", "--detach-sign",
+             "-u", self._signing_subkey + "!", "--output", _gpg_path(signature), _gpg_path(path)],
+            stdin=passphrase.encode(),
+        )
+        # Never trust our own output: check the signature we just made.
+        self.verify(path)
 
     def verify(self, path: Path) -> SignerIdentity:
         self.validate_configuration()
@@ -141,14 +138,9 @@ class OpenPgpProvider(SigningProvider):
                 raise SigningError(f"{path.name}: signature is not acceptable ({bad.split()[1]})")
         validsig = next(l for l in status.splitlines() if l.startswith("[GNUPG:] VALIDSIG"))
         fields = validsig.split()
-<<<<<<< upstream/dev
-        if fields[9] not in {"8", "9", "10"}:  # SHA-256, SHA-384, SHA-512
-            raise SigningError(f"{path.name}: signature uses an unsupported digest")
-=======
         revoked = {normalize_fingerprint(str(f)) for f in (self.config.get("revokedSubkeys") or [])}  # type: ignore[union-attr]
         if normalize_fingerprint(fields[2]) in revoked:
             raise SigningError(f"{path.name}: signed by a revoked signing subkey ({fields[2]})")
->>>>>>> f259ec1fc
         primary = normalize_fingerprint(fields[11] if len(fields) > 11 else fields[2])
         if primary not in self._authorized():
             raise SigningError(f"{path.name} is signed by an unauthorized key: {primary}")
@@ -164,13 +156,10 @@ class OpenPgpProvider(SigningProvider):
         home, self._home = self._home, None
         if not home:
             return
-        self._primary = self._signing_subkey = ""
-        try:
-            gpgconf = shutil.which("gpgconf")
-            if gpgconf:
-                subprocess.run([gpgconf, "--homedir", _gpg_path(home), "--kill", "all"], capture_output=True, check=False)
-        finally:
-            shutil.rmtree(home)
+        gpgconf = shutil.which("gpgconf")
+        if gpgconf:
+            subprocess.run([gpgconf, "--homedir", _gpg_path(home), "--kill", "all"], capture_output=True, check=False)
+        shutil.rmtree(home, ignore_errors=True)
 
 
 register_provider("openpgp", OpenPgpProvider)

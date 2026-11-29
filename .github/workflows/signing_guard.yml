@@ -40,15 +40,9 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [ -z "$BASE" ] || ! git diff --quiet "$BASE" "$GITHUB_SHA" -- \
-<<<<<<< upstream/dev
-              tool/signing docs/security CODE_SIGNING_POLICY.md \
-              .github/workflows/build-and-announce.yml .github/actions/attest-release-record lib/update/signature \
-              .github/workflows/{signing_guard,signing_key_expiry,ci_gate}.yml; then
-=======
               tool/signing tool/release tool/version docs/security CODE_SIGNING_POLICY.md \
               .github/workflows/build-and-announce.yml .github/workflows/deploy-*.yml \
               .github/workflows/signing_*.yml .github/workflows/ci_gate.yml .github/actions; then
->>>>>>> f259ec1fc
             echo 'signing=true' >> "$GITHUB_OUTPUT"
           fi
       - name: Scan tracked files and pull request commits

@@ -10,7 +10,6 @@ Uint8List _bytes(String name) => File('$_dir/$name').readAsBytesSync();
 String _fp(String name) => File('$_dir/$name').readAsStringSync().trim();
 
 const _tag = '1.0.0+5';
-final _fixtureTime = DateTime.utc(2026, 11, 30);
 
 /// A fake GitHub release whose asset files are fixture files; [overrides] replaces the
 /// content served under an asset name, [missing] hides an asset.
@@ -55,13 +54,8 @@ class _Release {
     releaseTag: tag,
     releaseAssets: assets,
     fetch: fetch,
-<<<<<<< upstream/dev
-    pinnedFingerprints: pins ?? [_fp('release-key.fingerprint')],
-    now: () => now ?? _fixtureTime,
-=======
     pinnedFingerprints: pins ?? [_fp('key.fingerprint')],
     now: now == null ? null : () => now,
->>>>>>> f259ec1fc
   );
 }
 
@@ -286,11 +280,7 @@ void main() {
       await expectFailure(
         () => _Release()
             .verifier(
-<<<<<<< upstream/dev
-              now: _fixtureTime.add(const Duration(days: 800)),
-=======
               now: DateTime.now().toUtc().add(const Duration(days: 8000)),
->>>>>>> f259ec1fc
             )
             .verifyFile(installer, 'otzaria-windows.exe'),
         ReleaseVerificationFailure.badSignature,

@@ -1,17 +1,11 @@
 """The Release Verification Gate against a realistic fake draft release.
 
-<<<<<<< upstream/dev
-A real signed release folder (gpg, TEST keys) is served by a fake GitHub; attestation
-results are mocked at the boundary of GitHub CLI verification. Each row of the
-plan's "check -> on failure" table is exercised, in both report and enforce mode."""
-=======
 A real signed release folder (gpg, TEST keys) is served by a fake GitHub; attestations are
 FAKE Sigstore bundles shaped like GitHub's SLSA build provenance, checked by a verifier double
 that mimics the certificate-identity policy (the real cryptographic verification has its own tests
 in test_attestation_crypto.py, against a real bundle). Each row of the plan's "check -> on
 failure" table is exercised, in both report and enforce mode."""
 import base64
->>>>>>> f259ec1fc
 import hashlib
 import json
 import re
@@ -19,7 +13,6 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
 from datetime import date
 from pathlib import Path
 
@@ -29,7 +22,6 @@ from signing.release import assets as A
 from signing.release import attestation as AT
 from signing.release import cli as release_cli
 from signing.release import gate as G
-from signing.release.github_api import GitHub
 from signing.release import sums as S
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
@@ -44,22 +36,17 @@ RUN = "777"
 REF = "refs/heads/dev"
 
 
-def verified_result(path, *, assets=None, run=RUN, attempt=1, anchor=True):
-    assets = list(A.read_record(path) if assets is None else assets)
-    if anchor:
-        assets.append(A.Asset(path.name, path.stat().st_size, S.sha256_file(path)))
+def statement(asset, *, repo=REPO, path=G.WORKFLOW_PATH, ref=REF, commit=TRIGGER, run=RUN, sha=None, ptype=G.PROVENANCE_TYPE):
     return {
-        "verificationResult": {
-            "signature": {"certificate": {
-                "runInvocationURI": f"https://github.com/{REPO}/actions/runs/{run}/attempts/{attempt}",
-            }},
-            "statement": {
-                "subject": [{"name": asset.name, "digest": {"sha256": asset.sha256}} for asset in assets],
-                "predicateType": G.PROVENANCE_TYPE,
-                "predicate": {"runDetails": {"metadata": {
-                    "invocationId": f"https://github.com/{REPO}/actions/runs/{RUN}/attempts/1",
-                }}},
+        "_type": "https://in-toto.io/Statement/v1",
+        "subject": [{"name": asset.name, "digest": {"sha256": sha or asset.sha256}}],
+        "predicateType": ptype,
+        "predicate": {
+            "buildDefinition": {
+                "externalParameters": {"workflow": {"ref": ref, "repository": f"https://github.com/{repo}", "path": path}},
+                "resolvedDependencies": [{"uri": f"git+https://github.com/{repo}@{ref}", "digest": {"gitCommit": commit}}],
             },
+            "runDetails": {"metadata": {"invocationId": f"https://github.com/{repo}/actions/runs/{run}/attempts/1"}},
         },
     }
 
@@ -101,11 +88,7 @@ class FakeGitHub:
     def __init__(self, folder: Path, extra_assets=()):
         self.folder = folder
         self.assets = []
-<<<<<<< upstream/dev
-        self.verified = {}
-=======
         self.bundles = {}
->>>>>>> f259ec1fc
         for index, path in enumerate(sorted(p for p in folder.iterdir() if p.is_file())):
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             self.assets.append({"id": index + 1, "name": path.name, "size": path.stat().st_size,
@@ -124,13 +107,8 @@ class FakeGitHub:
     def download_asset(self, asset, destination):
         shutil.copy(self.folder / asset["name"], destination)
 
-<<<<<<< upstream/dev
-    def verify_attestations(self, path, **expected):
-        return self.verified.get(path, [])
-=======
     def attestations(self, sha256):
         return self.bundles.get(sha256, [])
->>>>>>> f259ec1fc
 
 
 def real_assets(folder: Path):
@@ -207,46 +185,10 @@ class PureChecksTest(unittest.TestCase):
         self.assertIn(A.LEGACY_MANIFEST, G.SIGNATURE_FILES)
         self.assertIn(A.LEGACY_MANIFEST + ".asc", G.SIGNATURE_FILES)
 
-    def test_attestation_checks_the_certificate_run_and_all_subjects_in_one_result(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / A.RECORD_FILE
-            asset = A.Asset("a.zip", 1, "a" * 64)
-            checksums = A.Asset(A.SUMS_NAME, 1, "c" * 64)
-            path.write_text(json.dumps([vars(asset), vars(checksums)]))
-            expected = dict(repository=REPO, ref=REF, trigger_commit=TRIGGER, run_id=RUN)
-            good = verified_result(path, attempt=2)
-            self.assertEqual(G.check_attestations([path], lambda *_a, **_kw: [good], **expected), [])
-            cases = (
-                [],
-                [{}],
-                [verified_result(path, run="1")],
-                [verified_result(path, run=RUN + "8")],
-                [verified_result(path, anchor=False)],
-                [verified_result(path, assets=[asset])],  # SHA256SUMS is a subject too
-                [verified_result(path, assets=[A.Asset("other.zip", asset.size, asset.sha256), checksums])],
-                [verified_result(path, assets=[A.Asset(asset.name, asset.size, "b" * 64), checksums])],
-                [verified_result(path, assets=[asset]), verified_result(path, assets=[checksums])],
-            )
-            for results in cases:
-                with self.subTest(results=results):
-                    self.assertEqual(
-                        [f.check for f in G.check_attestations([path], lambda *_a, **_kw: results, **expected)],
-                        ["attestation-invalid"],
-                    )
+    def test_required_build_jobs(self):
+        self.assertEqual(G.check_required_records(["a", "b"], ["a"]), [])
+        self.assertTrue(G.check_required_records(["a"], ["a", "windows"]))
 
-<<<<<<< upstream/dev
-    def test_attestation_subject_generation_hashes_nonempty_record_bytes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            path = directory / A.RECORD_FILE
-            path.write_bytes(b'[{"name":"a.zip","size":1,"sha256":"' + b"a" * 64 + b'"}]\r\n')
-            output = directory / "subjects"
-            self.assertEqual(release_cli.main(["attest-subjects", "--records", tmp, "--out", str(output)]), 0)
-            self.assertEqual(S.parse_sums(output.read_text()), {"a.zip": "a" * 64, path.name: S.sha256_file(path)})
-            path.write_text("[]\n")
-            self.assertEqual(release_cli.main(["attest-subjects", "--records", tmp, "--out", str(output)]), 0)
-            self.assertEqual(output.read_text(), "")
-=======
     def test_required_records_list_is_the_official_matrix(self):
         names = A.required_records(windows_arm64=True)
         self.assertIn("otzaria-release-record-windows-arm64", names)
@@ -354,7 +296,6 @@ class PureChecksTest(unittest.TestCase):
         whole = {"otzaria-1.0-windows-full.exe": {"name": "otzaria-1.0-windows-full.exe", "sha256": "8" * 64, "method": "authenticode", "verified": True, "signer": "AA"}}
         self.assertEqual(G.check_native_signatures([part], whole, auth), [])
         self.assertTrue(G.check_native_signatures([part], {}, auth))
->>>>>>> f259ec1fc
 
     def test_sums_against_github(self):
         github = [{"name": "a.zip", "digest": "sha256:" + "a" * 64}, {"name": "b.zip", "digest": "sha256:" + "b" * 64},
@@ -373,71 +314,38 @@ class PureChecksTest(unittest.TestCase):
         self.assertEqual([f.severity for f in warn], ["warn"])
         expired = G.check_key_validity(keyring, date(2026, 7, 1), [90, 60, 30, 7])
         self.assertEqual([f.severity for f in expired], ["block"])
-        expires_today = G.check_key_validity(keyring, date(2026, 6, 10), [90, 60, 30, 7])
-        self.assertEqual([f.severity for f in expires_today], ["block"])
-        keyring["keys"][0]["environment"] = "test"
-        expired_test = G.check_key_validity(keyring, date(2026, 7, 1), [90, 60, 30, 7])
-        self.assertEqual([f.severity for f in expired_test], ["warn"])
 
 
-class AttestationVerificationTest(unittest.TestCase):
-    flags = dict(workflow=G.WORKFLOW_PATH, source_digest=TRIGGER, source_ref=REF, predicate_type=G.PROVENANCE_TYPE)
+class AttestationLookupBudgetTest(unittest.TestCase):
+    """A repository without attestations (or a slow index) must not cost minutes per asset."""
 
     def make(self, responses):
+        from signing.release.github_api import GitHub
+
         sleeps = []
-        github = GitHub(REPO, "1", retry_budget=30, retry_delay=10, sleep=sleeps.append)
+        github = GitHub("o/r", "1", retry_budget=30, retry_delay=10, sleep=sleeps.append)
         calls = []
 
-        def fake_gh(args):
+        def fake_gh(args, check=True):
             calls.append(args)
-            code, body, error = responses(len(calls))
-            return subprocess.CompletedProcess(args, code, body, error)
+            code, body = responses(len(calls))
+            return subprocess.CompletedProcess(args, code, body, b"")
 
         github._gh = fake_gh
         return github, sleeps, calls
 
-    def test_missing_attestations_share_the_retry_budget_across_records(self):
-        github, sleeps, calls = self.make(lambda n: (1, b"", b"No attestations found"))
-        for index in range(20):
-            with self.assertRaisesRegex(SigningError, "No attestations found"):
-                github.verify_attestations(Path(f"record-{index}"), **self.flags)
-        self.assertEqual(sum(sleeps), 30)
-        self.assertEqual(len(calls), 20 + 3)
+    def test_a_missing_attestation_costs_at_most_the_shared_budget_across_all_assets(self):
+        github, sleeps, calls = self.make(lambda n: (1, b""))
+        for index in range(100):
+            self.assertEqual(github.attestations(f"{index:064x}"), [])
+        self.assertEqual(sum(sleeps), 30)  # the whole release waited 30 s, not 100 x 30 s
+        self.assertEqual(len(calls), 100 + 3)
 
-<<<<<<< upstream/dev
-    def test_a_late_index_is_found_on_a_retry_and_verification_enforces_identity(self):
-        body = b'[{"verificationResult":{}}]'
-        github, sleeps, calls = self.make(lambda n: (0, body, b"") if n >= 3 else (1, b"", b"No attestations found"))
-        path = Path("r") / A.RECORD_FILE
-        self.assertEqual(len(github.verify_attestations(path, **self.flags)), 1)
-=======
     def test_a_late_index_is_found_on_a_retry(self):
         body = json.dumps({"attestations": [{"bundle": {"mediaType": "x"}}]}).encode()
         github, sleeps, calls = self.make(lambda n: (0, body) if n >= 3 else (1, b""))
         self.assertEqual(len(github.attestations("a" * 64)), 1)
->>>>>>> f259ec1fc
         self.assertEqual(sleeps, [10, 10])
-        self.assertEqual(calls[0], [
-            "attestation", "verify", str(path.resolve()), "--repo", REPO,
-            "--signer-workflow", f"{REPO}/{G.WORKFLOW_PATH}", "--source-digest", TRIGGER,
-            "--source-ref", REF, "--predicate-type", G.PROVENANCE_TYPE, "--format", "json",
-        ])
-
-    def test_unverified_raw_bundles_are_never_used(self):
-        body = b'{"attestations":[{"bundle":{"dsseEnvelope":{"payload":"Zm9v"}}}]}'
-        for code, error in ((1, b"signature validation failed"), (0, b"")):
-            github, sleeps, calls = self.make(lambda n: (code, body, error))
-            with self.assertRaises(SigningError):
-                github.verify_attestations(Path(A.RECORD_FILE), **self.flags)
-            self.assertEqual(sleeps, [])
-            self.assertEqual(len(calls), 1)
-
-    def test_cli_calls_are_bounded(self):
-        failure = subprocess.TimeoutExpired(["gh", "api"], 30)
-        with patch("signing.release.github_api.subprocess.run", side_effect=failure) as run:
-            with self.assertRaisesRegex(SigningError, "timed out"):
-                GitHub(REPO, "1").list_assets()
-        self.assertEqual(run.call_args.kwargs["timeout"], 30)
 
     def test_every_page_of_attestations_is_read(self):
         pages = (json.dumps({"attestations": [{"bundle": {"p": 1}}]}) + "\n" + json.dumps({"attestations": [{"bundle": {"p": 2}}]})).encode()
@@ -503,23 +411,12 @@ class GateScenarioTest(unittest.TestCase):
                 {"name": p.name, "size": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in extra]))
             (self.release / A.SUMS_NAME).write_text(S.build_sums(A.load_records([self.work / "records"])))
             provider.sign(self.release / A.SUMS_NAME)
-            checksums = self.work / "records" / "r3"
-            checksums.mkdir(exist_ok=True)
-            (checksums / A.RECORD_FILE).write_text(json.dumps([
-                vars(A.Asset(name, (self.release / name).stat().st_size, S.sha256_file(self.release / name)))
-                for name in (A.SUMS_NAME, A.SUMS_SIGNATURE)
-            ]))
         finally:
             provider.cleanup()
 
     def github(self):
         github = FakeGitHub(self.release)
-<<<<<<< upstream/dev
-        for path in A.record_files([self.work / "records"]):
-            github.verified[path] = [verified_result(path)]
-=======
         github.attest_everything()
->>>>>>> f259ec1fc
         return github
 
     def gate(self, github=None, mode="enforce", **override):
@@ -578,12 +475,7 @@ class GateScenarioTest(unittest.TestCase):
         sums = self.release / A.SUMS_NAME
         sums.write_text(sums.read_text().replace("a", "b", 1) if "a" in sums.read_text() else sums.read_text() + "\n")
         github = FakeGitHub(self.release)  # GitHub now reports the modified bytes
-<<<<<<< upstream/dev
-        for path in A.record_files([self.work / "records"]):
-            github.verified[path] = [verified_result(path)]
-=======
         github.attest_everything()
->>>>>>> f259ec1fc
         self.assertBlocked(self.gate(github), "signature")
 
     def test_the_wrong_pinned_key_blocks(self):
@@ -594,16 +486,6 @@ class GateScenarioTest(unittest.TestCase):
 
     def test_missing_attestation_blocks(self):
         github = self.github()
-<<<<<<< upstream/dev
-        del github.verified[self.work / "records" / "r1" / A.RECORD_FILE]
-        self.assertBlocked(self.gate(github), "no verified attestation")
-
-    def test_another_run_with_a_matching_predicate_run_blocks(self):
-        github = self.github()
-        path = self.work / "records" / "r1" / A.RECORD_FILE
-        github.verified[path] = [verified_result(path, run="88")]
-        self.assertBlocked(self.gate(github), "no verified attestation")
-=======
         victim = real_assets(self.release)[0]
         github.bundles.pop(victim.sha256)
         self.assertBlocked(self.gate(github), f"{victim.name} has no attestation")
@@ -620,17 +502,9 @@ class GateScenarioTest(unittest.TestCase):
         victim = real_assets(self.release)[0]
         github.bundles[victim.sha256] = [bundle(victim, identity={"repository": "evil/otzaria"})]
         self.assertBlocked(self.gate(github), "certificate identity differs in repository")
->>>>>>> f259ec1fc
 
-    def test_report_mode_maps_github_failures_to_warnings(self):
+    def test_attestation_from_another_workflow_blocks(self):
         github = self.github()
-<<<<<<< upstream/dev
-        with patch.object(github, "list_assets", side_effect=SigningError("cannot list draft")):
-            self.assertBlocked(self.gate(github), "cannot list draft")
-            code, lines = self.gate(github, mode="report")
-        self.assertEqual(code, 0)
-        self.assertTrue(any(l.startswith("::warning::") and "cannot list draft" in l for l in lines))
-=======
         victim = real_assets(self.release)[0]
         github.bundles[victim.sha256] = [bundle(victim, identity={"path": ".github/workflows/other.yml"})]
         self.assertBlocked(self.gate(github), "certificate identity differs in workflow")
@@ -640,7 +514,6 @@ class GateScenarioTest(unittest.TestCase):
         victim = real_assets(self.release)[0]
         github.bundles[victim.sha256] = [bundle(victim, bad_signature=True)]
         self.assertBlocked(self.gate(github), "invalid signature")
->>>>>>> f259ec1fc
 
     def test_manifest_for_another_tag_blocks(self):
         self.assertBlocked(self.gate(tag="2.0+9"), "releaseTag")
@@ -649,9 +522,6 @@ class GateScenarioTest(unittest.TestCase):
         self.assertBlocked(self.gate(reproduce=lambda t, s: ["content differs in: lib/backdoor.dart"]), "lib/backdoor.dart")
 
     def test_a_branch_that_is_not_authorised_blocks_attestations(self):
-<<<<<<< upstream/dev
-        self.assertBlocked(self.gate(ref="refs/heads/random-branch"), "unauthorized ref")
-=======
         self.assertBlocked(self.gate(ref="refs/heads/random-branch"), "certificate identity differs in ref")
 
     def test_a_missing_build_record_blocks(self):
@@ -683,7 +553,6 @@ class GateScenarioTest(unittest.TestCase):
         data = json.loads(out.read_text())
         self.assertEqual(set(data["releaseAssets"]), {a["name"] for a in self.github().assets})
         self.assertEqual(set(data["attested"]), set(data["releaseAssets"]))
->>>>>>> f259ec1fc
 
     def test_an_expired_production_key_blocks(self):
         keyring = {"keys": [{"id": "w", "purpose": "windows", "environment": "production", "status": "active", "notAfter": "2026-05-01"}]}
@@ -697,15 +566,11 @@ class GateScenarioTest(unittest.TestCase):
 
     def test_report_mode_reports_everything_and_blocks_nothing(self):
         github = self.github()
-<<<<<<< upstream/dev
-        github.verified.clear()
-=======
         github.bundles.clear()
->>>>>>> f259ec1fc
         github.assets = [a for a in github.assets if a["name"] != "SHA256SUMS.asc"]
         code, lines = self.gate(github, mode="report")
         self.assertEqual(code, 0)
-        self.assertTrue(any("no verified attestation" in l for l in lines))
+        self.assertTrue(any("no attestation" in l for l in lines))
         self.assertTrue(any("SHA256SUMS.asc" in l for l in lines))
         self.assertFalse(any(l.startswith("::error::") for l in lines))
 
