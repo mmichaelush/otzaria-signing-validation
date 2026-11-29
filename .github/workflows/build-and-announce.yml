@@ -37,10 +37,6 @@ on:
         description: יצירת release ב-GitHub
         type: boolean
         default: true
-      draft_only:
-        description: השארת השחרור כטיוטה לאחר אימות, בלי פרסום או הכרזה
-        type: boolean
-        default: false
       announce_release:
         description: פרסום הודעה בפורום והתראה בימות המשיח
         type: boolean
@@ -66,21 +62,10 @@ on:
 jobs:
   # שדות new_version ו-hotfix בהרצה ידנית: מריצים את סקריפט הגרסה, דוחפים
   # לענף שממנו הופעל ה-workflow, וכל שאר ה-jobs נבנים מה-sha החדש.
-<<<<<<< upstream/dev
-  bump_version:
-    environment: >-
-      ${{ vars.SIGNING_USE_PRODUCTION_ENVIRONMENT == 'true' &&
-          github.repository == 'Otzaria/otzaria' &&
-          github.event_name == 'workflow_dispatch' && inputs.create_release &&
-          inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos &&
-          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) &&
-          'production-signing' || '' }}
-=======
   # בדיקה מקדימה לפני כל שינוי: מדיניות הריצה (מי רשאי לחתום ולפרסם) וקיום סודות החתימה. רצה ב-Environment
   # production-signing רק בשחרור רשמי (שם נשמרים הסודות), בלי סודות בכל ריצה אחרת. כשל כאן עוצר את bump_version
   # (שדוחף commit) ואת כל מה שאחריו. docs/security/release-verification.md
   signing_preflight:
->>>>>>> f259ec1fc
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -94,18 +79,12 @@ jobs:
       HAVE_RELEASE: ${{ secrets.RELEASE_GPG_PRIVATE_SUBKEY != '' }}
     steps:
       - name: Clone repository (signing policy)
-<<<<<<< upstream/dev
-        if: env.OFFICIAL_RELEASE == 'true'
-        uses: actions/checkout@v7.0.1
-=======
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
->>>>>>> f259ec1fc
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Check the signing policy for this run
-        if: env.OFFICIAL_RELEASE == 'true'
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -195,13 +174,6 @@ jobs:
   # טיוטה אינה יוצרת תג ואינה שולחת published. ה-job רץ תמיד, כדי שה-jobs
   # שתלויים בו לא ידלגו; כשאין שחרור, release_id ריק ואף job אינו מעלה.
   prepare_release:
-    environment: >-
-      ${{ vars.SIGNING_USE_PRODUCTION_ENVIRONMENT == 'true' &&
-          github.repository == 'Otzaria/otzaria' &&
-          github.event_name == 'workflow_dispatch' && inputs.create_release &&
-          inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos &&
-          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) &&
-          'production-signing' || '' }}
     if: github.event_name != 'release'
     needs: [bump_version]
     runs-on: ubuntu-latest
@@ -212,7 +184,6 @@ jobs:
       CREATE_RELEASE: ${{ github.event_name == 'workflow_dispatch' && (inputs.create_release || inputs.signing_validation) && inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos }}
     outputs:
       release_id: ${{ steps.draft.outputs.id }}
-      sign_release: ${{ steps.draft.outputs.sign_release }}
       tag: ${{ steps.version.outputs.tag }}
       title: ${{ steps.version.outputs.title }}
       version: ${{ steps.version.outputs.version }}
@@ -237,15 +208,11 @@ jobs:
             exit 1
           fi
           
-<<<<<<< upstream/dev
-          TAG=$(bash tool/version/release_tag.sh "$VERSION" "$GITHUB_REF" "$GITHUB_RUN_NUMBER")
-=======
           TAG=$(bash tool/version/release_tag.sh "$VERSION" '${{ github.ref }}' '${{ github.run_number }}')
           # תג של ריצת בדיקה אינו יכול להתנגש בגרסה אמיתית ואינו נוצר בפועל (טיוטה לא יוצרת תג)
           if [ "$SIGNING_VALIDATION" = true ]; then
             TAG="signing-validation-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           fi
->>>>>>> f259ec1fc
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           echo "title=Otzaria $TAG" >> "$GITHUB_OUTPUT"
 
@@ -258,11 +225,7 @@ jobs:
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
           RELEASE_TITLE: ${{ steps.version.outputs.title }}
           BUILD_SHA: ${{ needs.bump_version.outputs.sha }}
-<<<<<<< upstream/dev
-          SIGN_RELEASE: ${{ secrets.RELEASE_GPG_PRIVATE_SUBKEY != '' }}
-=======
           PRERELEASE: ${{ env.SIGNING_VALIDATION }}
->>>>>>> f259ec1fc
         run: |
           set -euo pipefail
           releases="repos/${{ github.repository }}/releases"
@@ -309,7 +272,6 @@ jobs:
           done
           echo "Created the draft release $id for $RELEASE_TAG"
           echo "id=$id" >> "$GITHUB_OUTPUT"
-          echo "sign_release=$SIGN_RELEASE" >> "$GITHUB_OUTPUT"
 
   # הספרייה ואינדקס החיפוש המוכן, כשני נכסים נפרדים שהמתקינים הרגילים של Windows
   # וחבילת Android המלאה פורסים מהחלקים שלצדם. אינם תלויים באפליקציה, ולכן נארזים
@@ -450,11 +412,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-<<<<<<< upstream/dev
-        if: needs.prepare_release.outputs.sign_release == 'true' && vars.ATTESTATIONS != 'off'
-=======
         if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria')
->>>>>>> f259ec1fc
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -469,13 +427,6 @@ jobs:
           if-no-files-found: error
 
   build_windows:
-    environment: >-
-      ${{ vars.SIGNING_USE_PRODUCTION_ENVIRONMENT == 'true' &&
-          github.repository == 'Otzaria/otzaria' &&
-          github.event_name == 'workflow_dispatch' && inputs.create_release &&
-          inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos &&
-          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) &&
-          'production-signing' || '' }}
     if: "!cancelled() && needs.bump_version.result == 'success' && github.event_name != 'release' && github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.build_windows)"
     needs: [bump_version, prepare_release]
     runs-on: windows-2025
@@ -731,14 +682,12 @@ jobs:
         shell: pwsh
         run: |
           $version = (Select-String -Path pubspec.yaml -Pattern '^version:').Line.Split(' ')[1].Split('+')[0]
-          $tag = & ./tool/version/release_tag.ps1 $version $env:GITHUB_REF $env:GITHUB_RUN_NUMBER
+          $tag = & ./tool/version/release_tag.ps1 $version '${{ github.ref }}' '${{ github.run_number }}'
           dart run tool/release/generate_app_file_manifest.dart --stamp `
             --tag "$tag" --version "$version" `
             --dir "build\windows\x64\runner\Release" --architecture x64
           if ($LASTEXITCODE -ne 0) { throw "release stamp failed" }
 
-<<<<<<< upstream/dev
-=======
       # כל שינוי בתיקיית ההפצה נעשה לפני החתימה: העץ שנחתם ומאומת הוא העץ שנארז, מותקן ומתפרס.
       # zstd.exe הוא קובץ צד שלישי בלי חתימה: הגרסה וה-SHA-256 מקובעים ב-components.json
       # (stage_third_party.ps1, אותו מקור ל-x64, ל-ARM64 ולמתקיני ה-FULL) והמאמת אוכף את הקיבוע.
@@ -814,7 +763,6 @@ jobs:
           Compress-Archive -Path $marker -Update -DestinationPath otzaria-windows.zip
 
 
->>>>>>> f259ec1fc
       # תוספים מצורפים למתקין — הרשימה ב-lib/plugins/services/bundled_plugin_ids.dart
       # (רשימה ריקה = השלב לא עושה דבר). ראה docs/bundled_plugins.md.
       - name: Download bundled plugins for installers
@@ -844,62 +792,6 @@ jobs:
           $size = [math]::Round((Get-Item "installer\MicrosoftEdgeWebview2Setup.exe").Length / 1MB, 2)
           Write-Host "MicrosoftEdgeWebview2Setup.exe downloaded successfully ($size MB)"
 
-<<<<<<< upstream/dev
-      # zstd הוא מה שמאפשר את העדכון המצומצם אצל המשתמש: הוא פורס את חבילת
-      # העדכון ומחיל את ה-patch. מועתק הבינארי שכבר ירד לצורך המתקין המלא —
-      # אין כאן הורדה שנייה. הוא נכנס לתיקיית הבנייה, ולכן נארז למתקין
-      # (otzaria.iss אורז Release\*), ל-ZIP ולמניפסט קובצי ההתקנה בלי שינוי
-      # בשום סקריפט. אופטימיזציה בלבד: בלעדיו העדכון נשאר המתקין המלא.
-      - name: Stage zstd for small updates (x64)
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          Copy-Item installer\zstd.exe build\windows\x64\runner\Release\zstd.exe -Force
-          Write-Host "zstd.exe staged for differential updates"
-
-      # חתימת קוד (docs/security/code-signing.md): רצה רק כשהסוד קיים (הרצה ידנית
-      # עם מפתחות החתימה). בלעדיו הבנייה זהה לקודמת. התעודה נטענת לחנות זמנית
-      # בלי אפשרות ייצוא ומוסרת בסוף (remove_certificate), גם בכישלון.
-      - name: Import the Windows signing certificate
-        if: env.SIGN_WINDOWS == 'true'
-        shell: pwsh
-        env:
-          WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
-          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
-          SIGNING_ENVIRONMENT: ${{ vars.SIGNING_ENVIRONMENT }}
-          SIGNING_TEST_FINGERPRINTS_WINDOWS: ${{ vars.SIGNING_TEST_FINGERPRINTS_WINDOWS }}
-        run: |
-          $fingerprints = @(python tool/signing/cli.py authorized --purpose windows --require)
-          if ($LASTEXITCODE -ne 0) { throw 'no authorized Windows signing key in the keyring' }
-          ./tool/signing/windows/import_certificate.ps1 -ExpectedSha256 $fingerprints
-
-      # כל קובץ PE חדש של אוצריא נחתם אחרי הקומפילציה והחותם (Stamp) ולפני האריזה:
-      # ה-ZIP, המתקינים והמניפסט נגזרים מהתיקייה הזו. חתימות ספק קיימות לא נדרסות;
-      # flutter_windows.dll (המנוע המותאם, SHA-256 מקובע) אינו נחתם.
-      - name: Sign the Windows binaries (x64)
-        if: env.SIGN_WINDOWS == 'true'
-        shell: pwsh
-        run: |
-          ./tool/signing/windows/sign_tree.ps1 -Root "build\windows\x64\runner\Release" -Exclude flutter_windows.dll
-          ./tool/signing/windows/verify_signatures.ps1 -Root "build\windows\x64\runner\Release" `
-            -ExpectedSha256 $env:WINDOWS_SIGNING_SHA256 -AllowUnsigned flutter_windows.dll -AllowVendorSignatures
-          if ($LASTEXITCODE -ne 0) { throw 'Windows signature verification failed' }
-
-      - name: Zip Windows build
-        shell: pwsh
-        run: |
-          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath otzaria-windows.zip
-          # portable.marker הופך את ה-ZIP לנייד באמת: כל הנתונים נשמרים
-          # בתיקיית otzaria_data ליד ה-EXE (ראה lib/core/app_paths.dart →
-          # isPortable). ה-marker מתווסף ל-ZIP בלבד ולא לתיקיית Release —
-          # המתקינים (regular/full) נבנים מאותה תיקייה בהמשך ואסור
-          # שההתקנות הרגילות יהפכו לניידות.
-          $marker = Join-Path $env:RUNNER_TEMP 'portable.marker'
-          New-Item -ItemType File -Path $marker -Force | Out-Null
-          Compress-Archive -Path $marker -Update -DestinationPath otzaria-windows.zip
-
-=======
->>>>>>> f259ec1fc
       # המתקין הרגיל נבנה ב-build_windows_installer: הוא מטמיע את מניפסטי חלקי
       # הספרייה והאינדקס, שנבנים ב-build_library_assets.
       - name: Build Inno Setup installer
@@ -908,7 +800,7 @@ jobs:
           # העיצוב של שכבת התצוגה (installer/assistant_art.pin.json). כאן כישלון קטלני: המתקין אינו נבנה בלעדיו.
           & ./tool/release/fetch_assistant_art.ps1
           Write-Host "Building FULL installer with library and VC++ Redistributable..."
-          & "$env:ISCC" @(& ./tool/signing/windows/inno_args.ps1 -Required:($env:SIGN_WINDOWS -eq 'true')) installer\otzaria_full.iss
+          & "$env:ISCC" @(& ./tool/signing/windows/inno_args.ps1) installer\otzaria_full.iss
           if ($LASTEXITCODE -ne 0) {
             throw "FULL installer build failed"
           }
@@ -978,13 +870,13 @@ jobs:
         run: |
           Write-Host "Building the Download Assistant helper..."
           $version = (Select-String -Path pubspec.yaml -Pattern '^version:').Line.Split(' ')[1].Split('+')[0]
-          $tag = & ./tool/version/release_tag.ps1 $version $env:GITHUB_REF $env:GITHUB_RUN_NUMBER
+          $tag = & ./tool/version/release_tag.ps1 $version '${{ github.ref }}' '${{ github.run_number }}'
           $env:OTZARIA_ASSISTANT_RELEASE_TAG = $tag
           # ריק = המסייע נבנה בלי מאמת ובלי אימות חתימות (כמו היום); לא ריק = מצב מחמיר, והמאמת נארז
           # מ-tool\verify\otzaria_verify.exe (ברירת המחדל של #define VerifierExe).
           $env:OTZARIA_PINNED_FINGERPRINTS = $env:ASSISTANT_PINS
           & ./tool/release/fetch_assistant_art.ps1
-          & "$env:ISCC" @(& ./tool/signing/windows/inno_args.ps1 -Required:($env:SIGN_WINDOWS -eq 'true')) installer\download_assistant.iss
+          & "$env:ISCC" @(& ./tool/signing/windows/inno_args.ps1) installer\download_assistant.iss
           if ($LASTEXITCODE -ne 0) {
             throw "Download Assistant build failed"
           }
@@ -1071,7 +963,7 @@ jobs:
         shell: pwsh
         run: |
           $version = (Select-String -Path pubspec.yaml -Pattern '^version:').Line.Split(' ')[1].Split('+')[0]
-          $tag = & ./tool/version/release_tag.ps1 $version $env:GITHUB_REF $env:GITHUB_RUN_NUMBER
+          $tag = & ./tool/version/release_tag.ps1 $version '${{ github.ref }}' '${{ github.run_number }}'
           dart run tool/release/generate_app_file_manifest.dart `
             --tag "$tag" --version "$version" `
             --dir "build\windows\x64\runner\Release" --architecture x64
@@ -1120,11 +1012,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-<<<<<<< upstream/dev
-        if: needs.prepare_release.outputs.sign_release == 'true' && vars.ATTESTATIONS != 'off'
-=======
         if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria')
->>>>>>> f259ec1fc
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -1143,13 +1031,6 @@ jobs:
   # הקומפוזיציה תחת אמולציה. חייבת לרוץ על רץ ARM — ל-Flutter אין
   # קרוס-קומפילציה של Windows. מתקין רגיל, ZIP נייד ומתקין FULL.
   build_windows_arm64:
-    environment: >-
-      ${{ vars.SIGNING_USE_PRODUCTION_ENVIRONMENT == 'true' &&
-          github.repository == 'Otzaria/otzaria' &&
-          github.event_name == 'workflow_dispatch' && inputs.create_release &&
-          inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos &&
-          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) &&
-          'production-signing' || '' }}
     if: "!cancelled() && needs.bump_version.result == 'success' && github.event_name != 'release' && github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.build_windows_arm64)"
     needs: [bump_version, prepare_release]
     runs-on: windows-11-arm
@@ -1314,35 +1195,12 @@ jobs:
         shell: pwsh
         run: |
           $version = (Select-String -Path pubspec.yaml -Pattern '^version:').Line.Split(' ')[1].Split('+')[0]
-          $tag = & ./tool/version/release_tag.ps1 $version $env:GITHUB_REF $env:GITHUB_RUN_NUMBER
+          $tag = & ./tool/version/release_tag.ps1 $version '${{ github.ref }}' '${{ github.run_number }}'
           dart run tool/release/generate_app_file_manifest.dart --stamp `
             --tag "$tag" --version "$version" `
             --dir "build\windows\arm64\runner\Release" --architecture arm64
           if ($LASTEXITCODE -ne 0) { throw "release stamp failed" }
 
-<<<<<<< upstream/dev
-      # אותו zstd.exe של x64 בדיוק: facebook/zstd אינו מפרסם בינארי
-      # Windows-ARM64, ו-Windows on ARM מריץ x64 באמולציה. הוא פורס כמה
-      # מגה-בתים בעדכון, ולכן האטת האמולציה חסרת משמעות. בלעדיו הבדיקה
-      # `differentialUpdateSupported` נכשלת וכל עדכון ARM64 הוא המתקין המלא.
-      - name: Stage zstd for small updates (ARM64)
-        continue-on-error: true
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $apiHeaders = @{ Authorization = "Bearer $env:GH_TOKEN" }
-          $zstdRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/facebook/zstd/releases/latest" -Headers $apiHeaders
-          $zstdAsset = $zstdRelease.assets | Where-Object { $_.name -like "zstd-*-win64.zip" } | Select-Object -First 1
-          if (-not $zstdAsset) { throw "Could not find win64 zstd asset in latest release" }
-          Invoke-WebRequest -Uri $zstdAsset.browser_download_url -OutFile "$env:RUNNER_TEMP\zstd-win64.zip" -UseBasicParsing
-          Expand-Archive -Path "$env:RUNNER_TEMP\zstd-win64.zip" -DestinationPath "$env:RUNNER_TEMP\zstd_tmp" -Force
-          $zstdExe = Get-ChildItem -Path "$env:RUNNER_TEMP\zstd_tmp" -Filter "zstd.exe" -Recurse | Select-Object -First 1 -ExpandProperty FullName
-          if (-not $zstdExe) { throw "zstd.exe was not found inside downloaded archive" }
-          Copy-Item -Path $zstdExe -Destination "build\windows\arm64\runner\Release\zstd.exe" -Force
-          Write-Host "zstd.exe (x64, emulated) staged for differential updates"
-=======
       # כל שינוי בתיקיית ההפצה נעשה לפני החתימה: העץ שנחתם ומאומת הוא העץ שנארז, מותקן ומתפרס.
       # zstd.exe הוא קובץ צד שלישי בלי חתימה: הגרסה וה-SHA-256 מקובעים ב-components.json
       # (stage_third_party.ps1, אותו מקור ל-x64, ל-ARM64 ולמתקיני ה-FULL) והמאמת אוכף את הקיבוע.
@@ -1354,7 +1212,6 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: ./tool/signing/windows/stage_third_party.ps1 -Destination "build\windows\arm64\runner\Release" -Tool zstd.exe
->>>>>>> f259ec1fc
 
       # חתימת קוד (docs/security/code-signing.md): רצה רק כשהסוד קיים (הרצה ידנית
       # עם מפתחות החתימה). בלעדיו הבנייה זהה לקודמת. התעודה נטענת לחנות זמנית
@@ -1390,8 +1247,6 @@ jobs:
             -ExpectedSha256 $env:WINDOWS_SIGNING_SHA256 -EngineSha256 $env:PATCHED_FLUTTER_DLL_SHA256
           if ($LASTEXITCODE -ne 0) { throw 'Windows signature verification failed' }
 
-<<<<<<< upstream/dev
-=======
       # ה-job של המתקין הרגיל מאמת שוב את העץ שהוא מפרס מה-ZIP, וצריך את חותם המנוע.
       - name: Record the pinned engine hash (ARM64)
         shell: pwsh
@@ -1405,7 +1260,6 @@ jobs:
           name: otzaria-engine-pin-arm64
           path: engine-pin/engine-sha256-arm64.txt
 
->>>>>>> f259ec1fc
       - name: Zip Windows ARM64 build
         shell: pwsh
         run: |
@@ -1461,7 +1315,7 @@ jobs:
         shell: pwsh
         run: |
           $version = (Select-String -Path pubspec.yaml -Pattern '^version:').Line.Split(' ')[1].Split('+')[0]
-          $tag = & ./tool/version/release_tag.ps1 $version $env:GITHUB_REF $env:GITHUB_RUN_NUMBER
+          $tag = & ./tool/version/release_tag.ps1 $version '${{ github.ref }}' '${{ github.run_number }}'
           dart run tool/release/generate_app_file_manifest.dart `
             --tag "$tag" --version "$version" `
             --dir "build\windows\arm64\runner\Release" --architecture arm64
@@ -1491,7 +1345,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "FULL installer assets download failed" }
           Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile "installer\MicrosoftEdgeWebview2Setup.exe"
           & ./tool/release/fetch_assistant_art.ps1
-          & "$env:ISCC" @(& ./tool/signing/windows/inno_args.ps1 -Required:($env:SIGN_WINDOWS -eq 'true')) /DAppArch=arm64 installer\otzaria_full.iss
+          & "$env:ISCC" @(& ./tool/signing/windows/inno_args.ps1) /DAppArch=arm64 installer\otzaria_full.iss
           if ($LASTEXITCODE -ne 0) { throw "ARM64 FULL installer build failed" }
           Remove-Item -Path "installer\library_db" -Recurse -Force
 
@@ -1554,11 +1408,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-<<<<<<< upstream/dev
-        if: needs.prepare_release.outputs.sign_release == 'true' && vars.ATTESTATIONS != 'off'
-=======
         if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria')
->>>>>>> f259ec1fc
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -1573,13 +1423,6 @@ jobs:
           if-no-files-found: error
 
   build_linux:
-    environment: >-
-      ${{ vars.SIGNING_USE_PRODUCTION_ENVIRONMENT == 'true' &&
-          github.repository == 'Otzaria/otzaria' &&
-          github.event_name == 'workflow_dispatch' && inputs.create_release &&
-          inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos &&
-          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) &&
-          'production-signing' || '' }}
     name: Linux ${{ matrix.target }} ${{ matrix.arch }}
     strategy:
       fail-fast: false
@@ -2207,12 +2050,11 @@ jobs:
         run: |
           set -euo pipefail
           apt-get install -y --no-install-recommends gnupg python3
-          fingerprints=$(python3 tool/signing/cli.py authorized --purpose linux-rpm --require)
           authorized=()
-          while IFS= read -r fingerprint; do authorized+=(--authorized "$fingerprint"); done <<< "$fingerprints"
-          package_paths=$(find dist -type f -name '*.rpm')
-          [ -n "$package_paths" ] || { echo "::error::no RPM package to sign"; exit 1; }
-          mapfile -t packages <<< "$package_paths"
+          while IFS= read -r fingerprint; do authorized+=(--authorized "$fingerprint"); done \
+            < <(python3 tool/signing/cli.py authorized --purpose linux-rpm --require)
+          mapfile -t packages < <(find dist -type f -name '*.rpm')
+          [ "${#packages[@]}" -gt 0 ] || { echo "::error::no RPM package to sign"; exit 1; }
           bash tool/signing/linux/sign_rpm.sh "${authorized[@]}" "${packages[@]}"
 
       - name: Bundle WPE runtime into main bundle (raw + FULL)
@@ -2343,7 +2185,7 @@ jobs:
         run: |
           set -euo pipefail
           version=$(grep '^version:' pubspec.yaml | cut -d ' ' -f 2 | cut -d '+' -f 1)
-          tag=$(bash tool/version/release_tag.sh "$version" "$GITHUB_REF" "$GITHUB_RUN_NUMBER")
+          tag=$(bash tool/version/release_tag.sh "$version" '${{ github.ref }}' '${{ github.run_number }}')
           dart run tool/release/generate_app_file_manifest.dart --stamp \
             --tag "$tag" --version "$version" \
             --dir linux-build --platform linux --architecture ${{ matrix.arch == 'aarch64' && 'arm64' || 'x64' }}
@@ -2401,7 +2243,7 @@ jobs:
         run: |
           set -euo pipefail
           version=$(grep '^version:' pubspec.yaml | cut -d ' ' -f 2 | cut -d '+' -f 1)
-          tag=$(bash tool/version/release_tag.sh "$version" "$GITHUB_REF" "$GITHUB_RUN_NUMBER")
+          tag=$(bash tool/version/release_tag.sh "$version" '${{ github.ref }}' '${{ github.run_number }}')
           dart run tool/release/generate_app_file_manifest.dart \
             --tag "$tag" --version "$version" \
             --dir full_installer/otzaria-linux-full/app --platform linux --architecture ${{ matrix.arch == 'aarch64' && 'arm64' || 'x64' }}
@@ -2442,7 +2284,7 @@ jobs:
           unset LIBRARY_PATH LD_LIBRARY_PATH PKG_CONFIG_PATH
           command -v xvfb-run >/dev/null || apt-get install -y xvfb xauth
           version=$(awk '/^version:/ {split($2, v, "+"); print v[1]; exit}' pubspec.yaml)
-          tag=$(bash tool/version/release_tag.sh "$version" "$GITHUB_REF" "$GITHUB_RUN_NUMBER")
+          tag=$(bash tool/version/release_tag.sh "$version" '${{ github.ref }}' '${{ github.run_number }}')
           export OTZARIA_ASSISTANT_RELEASE_TAG="$tag"
           (cd tool/verify && dart pub get && dart compile exe otzaria_verify.dart -o "$RUNNER_TEMP/otzaria_verify")
           export OTZARIA_VERIFY_BIN="$RUNNER_TEMP/otzaria_verify"
@@ -2523,11 +2365,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-<<<<<<< upstream/dev
-        if: needs.prepare_release.outputs.sign_release == 'true' && vars.ATTESTATIONS != 'off'
-=======
         if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria')
->>>>>>> f259ec1fc
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -2807,11 +2645,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-<<<<<<< upstream/dev
-        if: needs.prepare_release.outputs.sign_release == 'true' && vars.ATTESTATIONS != 'off'
-=======
         if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria')
->>>>>>> f259ec1fc
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -2940,11 +2774,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-<<<<<<< upstream/dev
-        if: needs.prepare_release.outputs.sign_release == 'true' && vars.ATTESTATIONS != 'off'
-=======
         if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria')
->>>>>>> f259ec1fc
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -3001,13 +2831,6 @@ jobs:
           if-no-files-found: error
 
   build_macos:
-    environment: >-
-      ${{ vars.SIGNING_USE_PRODUCTION_ENVIRONMENT == 'true' &&
-          github.repository == 'Otzaria/otzaria' &&
-          github.event_name == 'workflow_dispatch' && inputs.create_release &&
-          inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos &&
-          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) &&
-          'production-signing' || '' }}
     if: "!cancelled() && needs.bump_version.result == 'success' && github.event_name != 'release' && github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.build_macos)"
     needs: [bump_version, prepare_release, build_macos_verifier]
     runs-on: macos-latest
@@ -3194,7 +3017,7 @@ jobs:
           set -euo pipefail
           APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -1)
           version=$(grep '^version:' pubspec.yaml | cut -d ' ' -f 2 | cut -d '+' -f 1)
-          tag=$(bash tool/version/release_tag.sh "$version" "$GITHUB_REF" "$GITHUB_RUN_NUMBER")
+          tag=$(bash tool/version/release_tag.sh "$version" '${{ github.ref }}' '${{ github.run_number }}')
           dart run tool/release/generate_app_file_manifest.dart --stamp \
             --tag "$tag" --version "$version" \
             --dir "$APP_PATH/Contents/Resources" --platform macos --architecture universal
@@ -3242,14 +3065,10 @@ jobs:
           MACOS_SIGNING_P12_PASSWORD: ${{ env.SIGNING_VALIDATION == 'true' && env.VALIDATION_MACOS_P12_PASSWORD || secrets.MACOS_SIGNING_P12_PASSWORD }}
         run: |
           set -euo pipefail
-          authorized=$(python3 tool/signing/cli.py authorized --purpose macos --require)
+          # bash 3.2 on macOS has no mapfile
           fingerprints=()
-<<<<<<< upstream/dev
-          while IFS= read -r fingerprint; do fingerprints+=("$fingerprint"); done <<< "$authorized"
-=======
           while IFS= read -r fingerprint; do fingerprints+=("$fingerprint"); done \
             < <(python3 tool/signing/cli.py authorized --purpose macos --require)
->>>>>>> f259ec1fc
           bash tool/signing/macos/import_identity.sh "${fingerprints[@]}"
 
       # כל שינוי בתוכן ה-bundle מבטל את חותם _CodeSignature, ואז Gatekeeper
@@ -3300,7 +3119,7 @@ jobs:
           set -euo pipefail
           APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -1)
           version=$(grep '^version:' pubspec.yaml | cut -d ' ' -f 2 | cut -d '+' -f 1)
-          tag=$(bash tool/version/release_tag.sh "$version" "$GITHUB_REF" "$GITHUB_RUN_NUMBER")
+          tag=$(bash tool/version/release_tag.sh "$version" '${{ github.ref }}' '${{ github.run_number }}')
           dart run tool/release/generate_app_file_manifest.dart \
             --tag "$tag" --version "$version" \
             --dir "$APP_PATH" --platform macos --architecture universal
@@ -3530,7 +3349,7 @@ jobs:
         run: |
           set -euo pipefail
           version=$(grep -E '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
-          tag=$(bash tool/version/release_tag.sh "$version" "$GITHUB_REF" "$GITHUB_RUN_NUMBER")
+          tag=$(bash tool/version/release_tag.sh "$version" '${{ github.ref }}' '${{ github.run_number }}')
           export OTZARIA_ASSISTANT_RELEASE_TAG="$tag"
           bash tool/download_assistant/macos/build_app.sh "$RUNNER_TEMP/download-assistant-macos"
           # the .app inside the zip that is uploaded must carry the same identity as the app (or ad-hoc)
@@ -3591,11 +3410,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-<<<<<<< upstream/dev
-        if: needs.prepare_release.outputs.sign_release == 'true' && vars.ATTESTATIONS != 'off'
-=======
         if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria')
->>>>>>> f259ec1fc
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -3612,13 +3427,6 @@ jobs:
   # המתקינים הרגילים (x64 ו-ARM64; ISCC רק אורז) מטמיעים את מניפסטי חלקי הספרייה
   # והאינדקס מ-build_library_assets. כשהוא לא הצליח, הם נבנים בלי התמיכה בהם.
   build_windows_installer:
-    environment: >-
-      ${{ vars.SIGNING_USE_PRODUCTION_ENVIRONMENT == 'true' &&
-          github.repository == 'Otzaria/otzaria' &&
-          github.event_name == 'workflow_dispatch' && inputs.create_release &&
-          inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos &&
-          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) &&
-          'production-signing' || '' }}
     if: >-
       !cancelled() &&
       github.event_name != 'release' &&
@@ -3771,7 +3579,7 @@ jobs:
         run: |
           # העיצוב של שכבת התצוגה (installer/assistant_art.pin.json). כאן כישלון קטלני: המתקין אינו נבנה בלעדיו.
           & ./tool/release/fetch_assistant_art.ps1
-          & "$env:ISCC" @(& ./tool/signing/windows/inno_args.ps1 -Required:($env:SIGN_WINDOWS -eq 'true')) installer\otzaria.iss
+          & "$env:ISCC" @(& ./tool/signing/windows/inno_args.ps1) installer\otzaria.iss
           if ($LASTEXITCODE -ne 0) {
             throw 'Regular installer build failed'
           }
@@ -3782,7 +3590,7 @@ jobs:
         run: |
           # העיצוב של שכבת התצוגה (installer/assistant_art.pin.json). כאן כישלון קטלני: המתקין אינו נבנה בלעדיו.
           & ./tool/release/fetch_assistant_art.ps1
-          & "$env:ISCC" @(& ./tool/signing/windows/inno_args.ps1 -Required:($env:SIGN_WINDOWS -eq 'true')) /DAppArch=arm64 installer\otzaria.iss
+          & "$env:ISCC" @(& ./tool/signing/windows/inno_args.ps1) /DAppArch=arm64 installer\otzaria.iss
           if ($LASTEXITCODE -ne 0) {
             throw 'ARM64 installer build failed'
           }
@@ -3844,11 +3652,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-<<<<<<< upstream/dev
-        if: needs.prepare_release.outputs.sign_release == 'true' && vars.ATTESTATIONS != 'off'
-=======
         if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria')
->>>>>>> f259ec1fc
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -3902,8 +3706,7 @@ jobs:
           cache: true
 
       - name: Publish differential update packages
-        id: publish_updates
-        continue-on-error: ${{ needs.prepare_release.outputs.sign_release != 'true' }}
+        continue-on-error: true
         timeout-minutes: 30
         env:
           UPDATE_PACKAGES_SOURCE_REPO: ${{ env.SIGNING_VALIDATION == 'true' && 'Otzaria/otzaria' || github.repository }}
@@ -3926,16 +3729,11 @@ jobs:
             exit 0
           fi
           bash tool/release/upload_release_assets.sh "$RELEASE_ID" release-record update-packages/*
-          echo "uploaded=true" >> "$GITHUB_OUTPUT"
 
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-<<<<<<< upstream/dev
-        if: needs.prepare_release.outputs.sign_release == 'true' && steps.publish_updates.outputs.uploaded == 'true' && vars.ATTESTATIONS != 'off'
-=======
         if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria')
->>>>>>> f259ec1fc
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -3987,8 +3785,7 @@ jobs:
           cache: true
 
       - name: Publish differential update packages (Linux)
-        id: publish_updates
-        continue-on-error: ${{ needs.prepare_release.outputs.sign_release != 'true' }}
+        continue-on-error: true
         timeout-minutes: 30
         env:
           UPDATE_PACKAGES_SOURCE_REPO: ${{ env.SIGNING_VALIDATION == 'true' && 'Otzaria/otzaria' || github.repository }}
@@ -4012,16 +3809,11 @@ jobs:
             exit 0
           fi
           bash tool/release/upload_release_assets.sh "$RELEASE_ID" release-record tree-update-packages/*
-          echo "uploaded=true" >> "$GITHUB_OUTPUT"
 
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-<<<<<<< upstream/dev
-        if: needs.prepare_release.outputs.sign_release == 'true' && steps.publish_updates.outputs.uploaded == 'true' && vars.ATTESTATIONS != 'off'
-=======
         if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria')
->>>>>>> f259ec1fc
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -4070,8 +3862,7 @@ jobs:
           cache: true
 
       - name: Publish differential update packages (macOS)
-        id: publish_updates
-        continue-on-error: ${{ needs.prepare_release.outputs.sign_release != 'true' }}
+        continue-on-error: true
         timeout-minutes: 30
         env:
           UPDATE_PACKAGES_SOURCE_REPO: ${{ env.SIGNING_VALIDATION == 'true' && 'Otzaria/otzaria' || github.repository }}
@@ -4093,16 +3884,11 @@ jobs:
             exit 0
           fi
           bash tool/release/upload_release_assets.sh "$RELEASE_ID" release-record tree-update-packages/*
-          echo "uploaded=true" >> "$GITHUB_OUTPUT"
 
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-<<<<<<< upstream/dev
-        if: needs.prepare_release.outputs.sign_release == 'true' && steps.publish_updates.outputs.uploaded == 'true' && vars.ATTESTATIONS != 'off'
-=======
         if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria')
->>>>>>> f259ec1fc
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -4119,13 +3905,6 @@ jobs:
   # מפרסם את הטיוטה שה-jobs מילאו, בלי להוריד את הנכסים עצמם: מאמת אותה מול
   # הרשומות הקטנות שלהם, ובונה מהן את מניפסט ה-release ואת הערות השחרור.
   create_release:
-    environment: >-
-      ${{ vars.SIGNING_USE_PRODUCTION_ENVIRONMENT == 'true' &&
-          github.repository == 'Otzaria/otzaria' &&
-          github.event_name == 'workflow_dispatch' && inputs.create_release &&
-          inputs.build_windows && inputs.build_linux && inputs.build_android && inputs.build_macos &&
-          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) &&
-          'production-signing' || '' }}
     concurrency:
       group: publish-release
       cancel-in-progress: false
@@ -4141,11 +3920,7 @@ jobs:
       needs.build_android_full.result == 'success' &&
       needs.build_macos.result == 'success' &&
       needs.build_windows_installer.result == 'success' &&
-      (needs.build_windows_arm64.result == 'success' || needs.build_windows_arm64.result == 'skipped') &&
-      (needs.prepare_release.outputs.sign_release != 'true' ||
-        (needs.update_packages_windows.result == 'success' &&
-         needs.update_packages_linux.result == 'success' &&
-         needs.update_packages_macos.result == 'success'))
+      (needs.build_windows_arm64.result == 'success' || needs.build_windows_arm64.result == 'skipped')
     outputs:
       is_latest: ${{ steps.publish.outputs.is_latest }}
       tag: ${{ needs.prepare_release.outputs.tag }}
@@ -4159,22 +3934,14 @@ jobs:
       id-token: write
       attestations: write
     env:
-<<<<<<< upstream/dev
-      SIGN_RELEASE: ${{ needs.prepare_release.outputs.sign_release }}
-=======
       SIGN_RELEASE: ${{ github.event_name == 'workflow_dispatch' && (inputs.signing_validation == true || secrets.RELEASE_GPG_PRIVATE_SUBKEY != '') }}
->>>>>>> f259ec1fc
 
     steps:
       - name: Clone repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.bump_version.outputs.sha }}
-<<<<<<< upstream/dev
-          fetch-depth: 2
-=======
           persist-credentials: false
->>>>>>> f259ec1fc
 
       # רק הרשומות (שם, גודל, sha256 ומניפסטי JSON) — לא הנכסים, שכבר בטיוטה.
       - name: Download release records
@@ -4292,58 +4059,10 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare_release.outputs.tag }}
           SOURCE_COMMIT: ${{ needs.bump_version.outputs.sha }}
           TRIGGER_COMMIT: ${{ github.sha }}
-<<<<<<< upstream/dev
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/release-signing"
-          mkdir -p "$out"
-          cli=(python3 tool/signing/release/cli.py)
-          common=(--repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --source-commit "$SOURCE_COMMIT"
-                  --trigger-commit "$TRIGGER_COMMIT" --run-id "$GITHUB_RUN_ID" --workflow-ref "$GITHUB_WORKFLOW_REF")
-          records=(release-records "$RUNNER_TEMP/manifest-record")
-          [ -s tool/signing/keys/otzaria-release-signing-key.asc ] \
-            || { echo "::error::tool/signing/keys/otzaria-release-signing-key.asc (the public release key) is missing"; exit 1; }
-
-          # 1. detailed assets manifest, then detached signatures for both manifests
-          "${cli[@]}" build --only manifest --records "${records[@]}" --out "$out" "${common[@]}"
-          to_sign=("$out/otzaria-release-assets.json")
-          if [ -f release-files/otzaria-release-manifest.json ]; then
-            cp release-files/otzaria-release-manifest.json "$out/"
-            to_sign+=("$out/otzaria-release-manifest.json")
-          fi
-          fingerprint_file="$RUNNER_TEMP/release-signing-fingerprint"
-          "${cli[@]}" sign --fingerprint-out "$fingerprint_file" "${to_sign[@]}"
-          fingerprint=$(cat "$fingerprint_file")
-
-          # 2. public key and VERIFY.md; upload the new files and record them
-          cp tool/signing/keys/otzaria-release-signing-key.asc "$out/"
-          "${cli[@]}" verify-doc --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --out "$out/VERIFY.md" \
-            --fingerprint "$fingerprint"
-          uploads=("$out/otzaria-release-assets.json" "$out/otzaria-release-assets.json.asc"
-                   "$out/otzaria-release-signing-key.asc" "$out/VERIFY.md")
-          [ ! -f "$out/otzaria-release-manifest.json.asc" ] || uploads+=("$out/otzaria-release-manifest.json.asc")
-          bash tool/release/upload_release_assets.sh "$RELEASE_ID" "$RUNNER_TEMP/signing-record-1" "${uploads[@]}"
-
-          # 3. SHA256SUMS over everything uploaded so far, signed, uploaded
-          records+=("$RUNNER_TEMP/signing-record-1")
-          "${cli[@]}" build --only sums --records "${records[@]}" --out "$out" "${common[@]}"
-          "${cli[@]}" sign "$out/SHA256SUMS"
-          bash tool/release/upload_release_assets.sh "$RELEASE_ID" "$RUNNER_TEMP/signing-record-2" \
-            "$out/SHA256SUMS" "$out/SHA256SUMS.asc"
-          records+=("$RUNNER_TEMP/signing-record-2")
-
-          # 4. what a user will do: verify the signed files against the pinned key
-          "${cli[@]}" verify --dir "$out" --fingerprint "$fingerprint"
-
-          # 5. every asset in the draft must match the records, as GitHub itself computed it
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" --jq '.[]' | jq -s . > "$RUNNER_TEMP/draft-assets.json"
-          "${cli[@]}" check-draft --records "${records[@]}" --github-assets "$RUNNER_TEMP/draft-assets.json"
-=======
           RECORDS: release-records ${{ runner.temp }}/manifest-record
           LEGACY_MANIFEST: release-files/otzaria-release-manifest.json
         # אותו סקריפט שרץ בבדיקת e2e האמיתית (signing_e2e_validation.yml)
         run: bash tool/signing/release/sign_and_upload.sh
->>>>>>> f259ec1fc
 
       - name: Attest the signed manifests and verification files
         if: env.SIGN_RELEASE == 'true' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria')
@@ -4640,7 +4359,7 @@ jobs:
 
           - נבנה מ־commit ${BUILD_SHA::7}
           - תיאור commit: ${safe_commit_message}
-          - ענף: $GITHUB_REF_NAME
+          - ענף: ${{ github.ref_name }}
 
           </details>
 
@@ -4650,10 +4369,6 @@ jobs:
           echo "Generated release notes:"
           cat release-body.md
 
-<<<<<<< upstream/dev
-      # ה-APK מאומת לפני ההעלאה. השער משווה את גיבוב הרשומה לגיבוב של GitHub
-      # ומאמת את מקור הרשומה והנכסים, בלי להוריד שוב את ה-APK.
-=======
       # שער האימות לפני פרסום (docs/security/release-verification.md): קבצי החתימה, חתימות OpenPGP,
       # גיבובים מול ה-digest ש-GitHub חישב, מניפסט, commit מקור, Attestations של כל נכס
       # וה-APK כפי שפורסם. במצב enforce כל כשל חוסם את הפרסום; ב-report הכול מדווח כאזהרה.
@@ -4668,7 +4383,6 @@ jobs:
             --name otzaria-android.apk --out "$RUNNER_TEMP/published-android.apk"
           python3 tool/signing/cli.py verify-android --apk "$RUNNER_TEMP/published-android.apk"
 
->>>>>>> f259ec1fc
       - name: Release verification gate
         shell: bash
         env:
@@ -4682,11 +4396,8 @@ jobs:
           SIGNING_TEST_FINGERPRINTS_ANDROID: ${{ needs.build_android.outputs.validation_android_fingerprint }}
         run: |
           set -euo pipefail
-<<<<<<< upstream/dev
-=======
           # שני ה-commits נדרשים להוכחת commit הבנייה (שחזור העלאת הגרסה והשוואת עצים)
           git fetch --no-tags --depth=3 origin "$SOURCE_COMMIT" "$TRIGGER_COMMIT"
->>>>>>> f259ec1fc
           records=(release-records "$RUNNER_TEMP/manifest-record")
           for extra in signing-record-1 signing-record-2; do
             [ ! -d "$RUNNER_TEMP/$extra" ] || records+=("$RUNNER_TEMP/$extra")
@@ -4695,13 +4406,9 @@ jobs:
           pip install --require-hashes -r tool/signing/requirements-attest.txt
           python3 tool/signing/release/cli.py gate --repository "$GITHUB_REPOSITORY" --release-id "$RELEASE_ID" \
             --tag "$RELEASE_TAG" --trigger-commit "$TRIGGER_COMMIT" --source-commit "$SOURCE_COMMIT" \
-<<<<<<< upstream/dev
-            --run-id "$GITHUB_RUN_ID" --ref "$RUN_REF" --signing-enabled "$SIGN_RELEASE" --records "${records[@]}"
-=======
             --run-id "$GITHUB_RUN_ID" --ref "$RUN_REF" --records "${records[@]}" \
             --validation "$SIGNING_VALIDATION" --windows-arm64 "$arm64" --repository-id "$GITHUB_REPOSITORY_ID" \
             --verified-out "$RUNNER_TEMP/verified-assets.json"
->>>>>>> f259ec1fc
 
       # GITHUB_TOKEN בכוונה: אירוע ה-published שלו אינו מפעיל workflows, ולכן
       # ההכרזה היחידה היא announce_release שבריצה הזו.
@@ -4718,7 +4425,6 @@ jobs:
             --verified "$RUNNER_TEMP/verified-assets.json" --expect-draft true
 
       - name: Publish the release
-        if: "!inputs.draft_only"
         id: publish
         if: env.SIGNING_VALIDATION != 'true'
         env:

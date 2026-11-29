@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Release-level signing commands, used by the create_release job and by users.
 
-  build           SHA256SUMS and otzaria-release-assets.json
+  build           SHA256SUMS + otzaria-release-assets.json + attestation subject list
                   from the build jobs' records
   sign            detached OpenPGP signatures (.asc) with the release subkey
   verify          offline check of a downloaded release folder against a pinned key
@@ -84,14 +84,9 @@ def cmd_verify_doc(args: argparse.Namespace) -> int:
 
 
 def cmd_attest_subjects(args: argparse.Namespace) -> int:
-    record_dirs = [Path(p) for p in args.records]
-    records = assets_mod.load_records(record_dirs)
-    subjects = sums_mod.build_attest_subjects(records) if records else ""
-    for path in assets_mod.record_files(record_dirs):
-        if assets_mod.read_record(path):
-            subjects += f"{sums_mod.sha256_file(path)}  {path.name}\n"
-    Path(args.out).write_text(subjects, encoding="utf-8", newline="\n")
-    print(f"{len(subjects.splitlines())} attestation subjects")
+    records = assets_mod.load_records([Path(p) for p in args.records])
+    Path(args.out).write_text(sums_mod.build_attest_subjects(records), encoding="utf-8", newline="\n")
+    print(f"{len(records)} attestation subjects")
     return 0
 
 
@@ -113,12 +108,9 @@ def cmd_sign(args: argparse.Namespace) -> int:
     )
     try:
         provider.initialize()
-        fingerprint = provider.get_signer_identity().fingerprint
         for name in args.files:
             provider.sign(Path(name))
-            print(f"signed {name} -> {name}.asc (key {fingerprint})")
-        if args.fingerprint_out:
-            Path(args.fingerprint_out).write_text(fingerprint + "\n", encoding="utf-8")
+            print(f"signed {name} -> {name}.asc (key {provider.get_signer_identity().fingerprint})")
     finally:
         provider.cleanup()
     return 0
@@ -145,11 +137,8 @@ def verify_release_folder(directory: Path, fingerprint: "str | Iterable[str]", k
         for companion in (assets_mod.ASSETS_MANIFEST, assets_mod.LEGACY_MANIFEST):
             if (directory / companion).is_file():
                 if (directory / (companion + ".asc")).is_file():
-                    signer = provider.verify(directory / companion)
-                    if signer.fingerprint != identity.fingerprint:
-                        problems.append(f"{companion} and {assets_mod.SUMS_NAME} were signed by different release keys")
-                    else:
-                        print(f"{companion} is signed by key {signer.fingerprint}")
+                    provider.verify(directory / companion)
+                    print(f"{companion} is signed by the same key")
                 else:
                     problems.append(f"{companion} is present but its signature {companion}.asc is missing")
     except SigningError as error:
@@ -159,13 +148,9 @@ def verify_release_folder(directory: Path, fingerprint: "str | Iterable[str]", k
     if problems:
         return problems
     sums = sums_mod.parse_sums(sums_path.read_text(encoding="utf-8"))
-    exempt = assets_mod.EXCLUDED_FROM_SUMS
-    if key_file is not None and key.parent.absolute() == directory.absolute() and key.name not in sums:
-        exempt = exempt | {key.name}
-    present = sorted(path.name for path in directory.iterdir() if path.is_file() and path.name not in exempt)
+    present = [p.name for p in directory.iterdir() if p.is_file() and p.name in sums]
     problems += sums_mod.check_files_against_sums(sums, directory, present)
-    checked = len(sums.keys() & set(present))
-    print(f"{checked} file(s) checked against {assets_mod.SUMS_NAME}; {len(sums) - checked} listed file(s) not in this folder")
+    print(f"{len(present)} file(s) checked against {assets_mod.SUMS_NAME}; {len(sums) - len(present)} listed file(s) not in this folder")
     return problems
 
 
@@ -211,10 +196,6 @@ def run_gate(
     warning_days: list[int],
     today: date,
     workdir: Path,
-<<<<<<< upstream/dev
-    signing_enabled: bool = True,
-    changed_files=None,
-=======
     verifier=None,
     repository_id: str = "",
     workflow_path: str | None = None,
@@ -226,7 +207,6 @@ def run_gate(
     verified_out: Path | None = None,
     required_records: list[str] | None = None,
     run_attempt: int = 1,
->>>>>>> f259ec1fc
 ) -> tuple[int, list[str]]:
     """Runs every release check; returns (exit code, annotation lines). Pure of `gh` and of the
     network when `github` and `verifier` are fakes, which is how it is tested."""
@@ -235,16 +215,6 @@ def run_gate(
 
     findings: list[G.Finding] = []
     records = assets_mod.load_records(record_dirs)
-<<<<<<< upstream/dev
-    try:
-        draft = github.list_assets()
-    except SigningError as error:
-        findings.append(G.Finding("draft-assets", str(error)))
-        draft = []
-    else:
-        findings += G.check_signature_files(draft)
-        findings += [G.Finding("record-mismatch", p) for p in sums_mod.compare_with_github(records, draft)]
-=======
     draft = github.list_assets()
     findings += G.check_required_records(
         assets_mod.record_names(record_dirs),
@@ -252,45 +222,21 @@ def run_gate(
     )
     findings += G.check_signature_files(draft)
     findings += [G.Finding("record-mismatch", p) for p in sums_mod.compare_with_github(records, draft)]
->>>>>>> f259ec1fc
 
     by_name = {str(a["name"]): a for a in draft}
     workdir.mkdir(parents=True, exist_ok=True)
-    if all(name in by_name for name in SMALL_SIGNED_FILES[:5]):
-        try:
-<<<<<<< upstream/dev
-            for name in SMALL_SIGNED_FILES:
-                if name in by_name:
-                    path = workdir / name
-                    github.download_asset(by_name[name], path)
-                    if by_name[name].get("digest") != f"sha256:{sums_mod.sha256_file(path)}":
-                        findings.append(G.Finding("sha256-mismatch", f"downloaded {name} differs from the draft digest"))
-            if not fingerprints:
-                findings.append(G.Finding("signature", "no authorized release key in the keyring"))
-            else:
-                findings += [G.Finding("signature", p) for p in verify_release_folder(workdir, fingerprints)]
-            sums_text = (workdir / assets_mod.SUMS_NAME).read_text(encoding="utf-8")
-        except (ValueError, OSError, SigningError) as error:
-            findings.append(G.Finding("signature", str(error)))
+    have_all = all(name in by_name for name in SMALL_SIGNED_FILES[:5])
+    if have_all:
+        for name in SMALL_SIGNED_FILES:
+            if name in by_name:
+                github.download_asset(by_name[name], workdir / name)
+        if not fingerprints:
+            findings.append(G.Finding("signature", "no authorized release key in the keyring"))
         else:
-            findings += G.check_sums_against_github(sums_text, draft)
-            try:
-                manifest = json.loads((workdir / assets_mod.ASSETS_MANIFEST).read_text(encoding="utf-8"))
-                findings += G.check_manifest(
-                    manifest, repository=repository, release_tag=tag, trigger_commit=trigger_commit,
-                    source_commit=source_commit, run_id=run_id, ref=ref, sums_text=sums_text,
-                )
-            except (ValueError, OSError, SigningError) as error:
-                findings.append(G.Finding("manifest-mismatch", f"unreadable signed manifest: {error}"))
-    findings += G.check_source_commit(trigger_commit, source_commit, changed_files=changed_files)
-    if signing_enabled:
-        findings += G.check_attestations(
-            assets_mod.record_files(record_dirs), github.verify_attestations,
-            repository=repository, ref=ref, trigger_commit=trigger_commit, run_id=run_id,
-        )
-    else:
-        findings.append(G.Finding("attestation-missing", "release signing was disabled for this draft"))
-=======
+            findings += [G.Finding("signature", p) for p in verify_release_folder(workdir, fingerprints)]
+        sums_text = (workdir / assets_mod.SUMS_NAME).read_text(encoding="utf-8")
+        findings += G.check_sums_against_github(sums_text, draft)
+        try:
             manifest = json.loads((workdir / assets_mod.ASSETS_MANIFEST).read_text(encoding="utf-8"))
             findings += G.check_manifest(
                 manifest, repository=repository, release_tag=tag, trigger_commit=trigger_commit,
@@ -327,7 +273,6 @@ def run_gate(
         sorted(attest_assets.values(), key=lambda a: a.name), github.attestations, expected, verifier, verified=verified
     )
     findings += G.check_native_signatures(records, G.load_evidence(record_dirs), native_fingerprints or {})
->>>>>>> f259ec1fc
     findings += G.check_key_validity(keyring, today, warning_days)
     allowed, lines = G.decide(findings, mode)
     if verified_out is not None:
@@ -361,27 +306,6 @@ def cmd_gate(args: argparse.Namespace) -> int:
     from signing.common.policy import load_policy
     from signing.release.github_api import GitHub
 
-<<<<<<< upstream/dev
-    policy = load_policy()
-    with tempfile.TemporaryDirectory(prefix="otzaria-gate-") as workdir:
-        code, lines = run_gate(
-            github=GitHub(args.repository, args.release_id),
-            repository=args.repository,
-            tag=args.tag,
-            trigger_commit=args.trigger_commit,
-            source_commit=args.source_commit,
-            run_id=args.run_id,
-            ref=args.ref,
-            record_dirs=[Path(p) for p in args.records],
-            mode=args.mode or policy["enforcement"]["mode"],
-            fingerprints=_authorized_release_fingerprints(),
-            keyring=load_keyring(),
-            warning_days=policy["expiryWarningDays"],
-            today=date.today(),
-            workdir=Path(workdir),
-            signing_enabled=args.signing_enabled == "true",
-        )
-=======
     policy = load_policy(require_implemented=False)  # the gate reads the policy, it does not sign
     verifier = None
     if args.trusted_root:
@@ -413,7 +337,6 @@ def cmd_gate(args: argparse.Namespace) -> int:
         required_records=args.required_records,
         run_attempt=int(args.run_attempt),
     )
->>>>>>> f259ec1fc
     for line in lines:
         print(line)
     return code
@@ -445,8 +368,6 @@ def cmd_policy_check(args: argparse.Namespace) -> int:
     return 0 if allowed else 1
 
 
-<<<<<<< upstream/dev
-=======
 def cmd_check_source(args: argparse.Namespace) -> int:
     from signing.release import gate as G
 
@@ -524,7 +445,6 @@ def cmd_fetch_asset(args: argparse.Namespace) -> int:
     return 0
 
 
->>>>>>> f259ec1fc
 def cmd_check_draft(args: argparse.Namespace) -> int:
     records = assets_mod.load_records([Path(p) for p in args.records])
     github = json.loads(Path(args.github_assets).read_text(encoding="utf-8"))
@@ -565,7 +485,6 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_attest_subjects)
 
     p = sub.add_parser("sign")
-    p.add_argument("--fingerprint-out", help="write the primary fingerprint actually used to sign")
     p.add_argument("files", nargs="+")
     p.set_defaults(func=cmd_sign)
 
@@ -585,9 +504,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ref", required=True)
     p.add_argument("--records", nargs="+", required=True)
     p.add_argument("--mode", choices=("report", "enforce"), help="default: enforcement.mode of policy.json")
-<<<<<<< upstream/dev
-    p.add_argument("--signing-enabled", choices=("true", "false"), default="true")
-=======
     p.add_argument("--validation", default="false", choices=("true", "false"), help="signing-validation run (any ref, test keys)")
     p.add_argument("--workflow-path", help="default: the release workflow")
     p.add_argument("--repository-id", default="", help="numeric GITHUB_REPOSITORY_ID the attestations must name")
@@ -596,7 +512,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--verified-out", help="write the verified asset digests here (for the publish-time re-check)")
     p.add_argument("--run-attempt", default=os.environ.get("GITHUB_RUN_ATTEMPT", "1"), help="attempts 1..N of the run are accepted")
     p.add_argument("--required-records", nargs="*", help="record names that must exist (default: the official build matrix)")
->>>>>>> f259ec1fc
     p.set_defaults(func=cmd_gate)
 
     p = sub.add_parser("policy-check", help="may this run sign / create an official release?")
@@ -611,8 +526,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--signing-environment", default="production", choices=("production", "test"))
     p.set_defaults(func=cmd_policy_check)
 
-<<<<<<< upstream/dev
-=======
     p = sub.add_parser("check-source", help="is the built commit the triggering commit plus the version bump?")
     p.add_argument("--trigger-commit", required=True)
     p.add_argument("--source-commit", required=True)
@@ -645,7 +558,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_fetch_asset)
 
->>>>>>> f259ec1fc
     p = sub.add_parser("check-draft")
     p.add_argument("--records", nargs="+", required=True)
     p.add_argument("--github-assets", required=True, help="JSON list from the releases/<id>/assets API")

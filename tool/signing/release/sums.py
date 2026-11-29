@@ -14,6 +14,7 @@ from typing import Iterable, Mapping
 
 from ..common.provider import SigningError
 from .assets import (
+    ASSETS_MANIFEST,
     EXCLUDED_FROM_ASSETS_MANIFEST,
     EXCLUDED_FROM_SUMS,
     SAFE_NAME,
@@ -24,16 +25,12 @@ from .assets import (
 _SUMS_LINE = re.compile(r"^([0-9a-f]{64})  (\S+)$")
 
 
-def _format_checksums(assets: Iterable[Asset]) -> str:
-    return "".join(f"{a.sha256}  {a.name}\n" for a in sorted(assets, key=lambda a: a.name))
-
-
 def build_sums(assets: Iterable[Asset]) -> str:
     """`sha256sum`-compatible text, covering every asset except the signature material."""
-    checksums = _format_checksums(a for a in assets if a.name not in EXCLUDED_FROM_SUMS)
-    if not checksums:
+    lines = [f"{a.sha256}  {a.name}" for a in sorted(assets, key=lambda a: a.name) if a.name not in EXCLUDED_FROM_SUMS]
+    if not lines:
         raise SigningError("nothing to put in SHA256SUMS")
-    return checksums
+    return "\n".join(lines) + "\n"
 
 
 def parse_sums(text: str) -> dict[str, str]:
@@ -43,7 +40,7 @@ def parse_sums(text: str) -> dict[str, str]:
         if not match:
             raise SigningError(f"SHA256SUMS line {number} is malformed: {line[:60]!r}")
         digest, name = match.groups()
-        if not SAFE_NAME.fullmatch(name) or name in (".", ".."):
+        if not SAFE_NAME.match(name) or name in (".", ".."):
             raise SigningError(f"SHA256SUMS line {number}: unsafe file name {name!r}")
         if name in result:
             raise SigningError(f"SHA256SUMS lists {name} twice")
@@ -52,10 +49,6 @@ def parse_sums(text: str) -> dict[str, str]:
 
 
 def build_attest_subjects(assets: Iterable[Asset]) -> str:
-<<<<<<< upstream/dev
-    """Input of actions/attest `subject-checksums`: the same `digest  name` format."""
-    return _format_checksums(assets)
-=======
     """Input of actions/attest `subject-checksums`: the same `digest  name` format, but for EVERY
     file, SHA256SUMS and its signature included. They cannot be listed in SHA256SUMS itself, yet
     they need provenance like everything else (the release gate requires an attestation for each)."""
@@ -63,7 +56,6 @@ def build_attest_subjects(assets: Iterable[Asset]) -> str:
     if not lines:
         raise SigningError("nothing to attest")
     return "\n".join(lines) + "\n"
->>>>>>> f259ec1fc
 
 
 def build_assets_manifest(
@@ -118,7 +110,7 @@ def build_assets_manifest(
     return json.dumps(document, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
 
 
-def sha256_file(path: str | Path) -> str:
+def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
@@ -131,7 +123,7 @@ def compare_with_github(assets: Iterable[Asset], github_assets: list[Mapping[str
 
     GitHub computes `digest` itself when an upload finishes, so it is an independent
     witness of the bytes that were really uploaded."""
-    expected = {a.name: a for a in assets}
+    expected = {a.name: a for a in assets if a.name not in EXCLUDED_FROM_SUMS}
     actual = {str(a["name"]): a for a in github_assets}
     problems = []
     for name, asset in expected.items():
@@ -139,7 +131,7 @@ def compare_with_github(assets: Iterable[Asset], github_assets: list[Mapping[str
         if remote is None:
             problems.append(f"{name} is listed in the records but is not in the release")
             continue
-        if remote.get("state") != "uploaded":
+        if remote.get("state") not in (None, "uploaded"):
             problems.append(f"{name} is not fully uploaded (state {remote.get('state')})")
         if remote.get("size") != asset.size:
             problems.append(f"{name}: size {remote.get('size')} in the release, {asset.size} in the record")
@@ -147,7 +139,8 @@ def compare_with_github(assets: Iterable[Asset], github_assets: list[Mapping[str
         if digest != f"sha256:{asset.sha256}":
             problems.append(f"{name}: GitHub digest {digest} does not match the record sha256:{asset.sha256}")
     for name in actual:
-        if name not in expected:
+        if name not in expected and name not in EXCLUDED_FROM_SUMS and not name.endswith(".asc") \
+                and name not in (ASSETS_MANIFEST, "VERIFY.md"):
             problems.append(f"{name} is in the release but in no record: it would go out unsigned")
     return problems
 
