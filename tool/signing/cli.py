@@ -22,9 +22,7 @@ from __future__ import annotations
 import argparse
 import glob
 import os
-import shutil
 import sys
-import tempfile
 import zipfile
 from datetime import date
 from pathlib import Path
@@ -174,23 +172,6 @@ def cmd_verify_android_zip(args: argparse.Namespace) -> int:
                 if not info.filename.lower().endswith(".apk"):
                     continue
                 found += 1
-<<<<<<< upstream/dev
-                scratch = Path(args.workdir)
-                scratch.mkdir(parents=True, exist_ok=True)
-                with tempfile.TemporaryDirectory(dir=scratch) as temporary:
-                    target = Path(temporary) / Path(info.filename).name
-                    with archive.open(info) as source, target.open("wb") as sink:
-                        shutil.copyfileobj(source, sink)
-                    actual = sha256_file(target)
-                    if actual != expected:
-                        print(f"::error::{volume}: {info.filename} is not the verified APK ({actual} != {expected})")
-                        return 1
-                    try:
-                        verify_apk(target, accepted, apksigner)
-                    except SigningError as error:
-                        print(f"::error::{error}")
-                        return 1
-=======
                 name = Path(info.filename).name
                 if args.apk_name and name != args.apk_name:
                     print(f"::error::{volume}: unexpected APK {info.filename} (only {args.apk_name} belongs in the bundle)")
@@ -210,7 +191,6 @@ def cmd_verify_android_zip(args: argparse.Namespace) -> int:
                     return 1
                 finally:
                     target.unlink(missing_ok=True)
->>>>>>> f259ec1fc
                 print(f"OK   {volume}: {info.filename} is the verified, authorized-signer APK")
     if found == 0:
         print("::error::no APK found in the Android bundle")
@@ -273,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args)
     except SigningError as error:
-        print(f"::error::{error}", file=sys.stderr)
+        print(f"::error::{error}")
         return 1
 
 

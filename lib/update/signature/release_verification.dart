@@ -2,12 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-<<<<<<< upstream/dev
-import 'package:flutter/foundation.dart';
-import 'package:otzaria/utils/file/native_sha256.dart';
-=======
 import 'package:crypto/crypto.dart' as crypto;
->>>>>>> f259ec1fc
 
 import 'release_data.dart';
 import 'trusted_release_keys.dart';
@@ -60,18 +55,11 @@ class ReleaseVerifier {
        },
        // ignore: prefer_initializing_formals
        _fetch = fetch,
-<<<<<<< upstream/dev
-       pinnedFingerprints = Set.unmodifiable({
-         for (final f in pinnedFingerprints) normalizeFingerprint(f),
-       }),
-       _now = now ?? (() => DateTime.now().toUtc());
-=======
        pinnedFingerprints = normalizePins(pinnedFingerprints),
        _now = now ?? (() => DateTime.now().toUtc()),
        _log = log ?? _silent;
 
   static void _silent(String message) {}
->>>>>>> f259ec1fc
 
   final String releaseTag;
 
@@ -89,7 +77,7 @@ class ReleaseVerifier {
 
   bool get enforced => pinnedFingerprints.isNotEmpty;
 
-  /// Verifies the signed lists once before download. Safe to call repeatedly.
+  /// Verifies the signatures (once) and returns the signed data. Safe to call repeatedly.
   Future<void> verifyRelease() async {
     if (!enforced) return;
     await (_verified ??= _verifyRelease());
@@ -128,35 +116,11 @@ class ReleaseVerifier {
       return null;
     }
     final release = await (_verified ??= _verifyRelease());
-<<<<<<< upstream/dev
-    final signedHash = release.sums[assetName];
-    if (signedHash == null) {
-      throw ReleaseVerificationException(
-        ReleaseVerificationFailure.mismatch,
-        '$assetName is not in the signed SHA256SUMS of $releaseTag',
-      );
-    }
-    final manifested = release.manifestAssets[assetName];
-    if (manifested == null || manifested['sha256'] != signedHash) {
-      throw ReleaseVerificationException(
-        ReleaseVerificationFailure.mismatch,
-        '$assetName is not in the signed manifest of $releaseTag or disagrees with SHA256SUMS',
-      );
-    }
-    final size = await file.length();
-    if (manifested['size'] != size) {
-      throw ReleaseVerificationException(
-        ReleaseVerificationFailure.mismatch,
-        '$assetName has $size bytes, the signed manifest says ${manifested['size']}',
-      );
-    }
-=======
     final expected = release.expectedFile(
       assetName,
       platforms: platforms,
       architectures: architectures,
     );
->>>>>>> f259ec1fc
     final actual = await sha256OfFile(file);
     if (actual != expected.sha256) {
       throw ReleaseVerificationException(
@@ -164,8 +128,6 @@ class ReleaseVerifier {
         '$assetName has SHA-256 $actual, the signed list says ${expected.sha256}',
       );
     }
-<<<<<<< upstream/dev
-=======
     final length = await file.length();
     if (length != expected.size) {
       throw ReleaseVerificationException(
@@ -174,7 +136,6 @@ class ReleaseVerifier {
       );
     }
     return expected;
->>>>>>> f259ec1fc
   }
 
   /// Downloads the small release asset [name] (at most [maxBytes]) and verifies its digest
@@ -249,111 +210,6 @@ class ReleaseVerifier {
       }
     }
 
-<<<<<<< upstream/dev
-    return compute(_verifyReleaseFiles, (
-      releaseTag: releaseTag,
-      pinnedFingerprints: pinnedFingerprints,
-      sums: await get(kReleaseSumsAsset, 8 * 1024 * 1024),
-      sumsSig: await get(kReleaseSumsSignatureAsset, 64 * 1024),
-      keyBytes: await get(kReleaseKeyAsset, 256 * 1024),
-      manifest: await get(kReleaseManifestAsset, 8 * 1024 * 1024),
-      manifestSig: await get(kReleaseManifestSignatureAsset, 64 * 1024),
-      now: _now(),
-    ));
-  }
-
-  static _VerifiedRelease _verifyReleaseFiles(
-    ({
-      String releaseTag,
-      Set<String> pinnedFingerprints,
-      DateTime now,
-      Uint8List sums,
-      Uint8List sumsSig,
-      Uint8List keyBytes,
-      Uint8List manifest,
-      Uint8List manifestSig,
-    })
-    files,
-  ) {
-    final (
-      :releaseTag,
-      :pinnedFingerprints,
-      :now,
-      :sums,
-      :sumsSig,
-      :keyBytes,
-      :manifest,
-      :manifestSig,
-    ) = files;
-
-    final OpenPgpKeyBundle key;
-    try {
-      key = parsePublicKeyBlock(
-        utf8.decode(keyBytes),
-        pinnedFingerprints: pinnedFingerprints,
-        now: now,
-      );
-    } on Object catch (e) {
-      throw ReleaseVerificationException(
-        ReleaseVerificationFailure.untrustedKey,
-        'unreadable release key: $e',
-      );
-    }
-    void check(Uint8List data, Uint8List armoredSignature, String what) {
-      try {
-        key.verifyDetached(
-          data: data,
-          signature: dearmor(
-            utf8.decode(armoredSignature),
-            expectedLabel: 'PGP SIGNATURE',
-          ),
-          now: now,
-        );
-      } on Object catch (e) {
-        throw ReleaseVerificationException(
-          ReleaseVerificationFailure.badSignature,
-          '$what: $e',
-        );
-      }
-    }
-
-    check(sums, sumsSig, kReleaseSumsAsset);
-    check(manifest, manifestSig, kReleaseManifestAsset);
-
-    final Map<String, dynamic> manifestJson;
-    final Map<String, Map<String, dynamic>> manifestAssets = {};
-    final Map<String, String> parsedSums;
-    try {
-      manifestJson = jsonDecode(utf8.decode(manifest)) as Map<String, dynamic>;
-      final entries = manifestJson['assets'] as List;
-      for (final entry in entries) {
-        final asset = entry as Map<String, dynamic>;
-        final name = asset['name'] as String;
-        if (manifestAssets.containsKey(name) ||
-            asset['size'] is! int ||
-            (asset['size'] as int) < 0 ||
-            asset['sha256'] is! String) {
-          throw const FormatException('invalid or duplicate manifest asset');
-        }
-        manifestAssets[name] = asset;
-      }
-      parsedSums = parseSums(utf8.decode(sums));
-    } on ReleaseVerificationException {
-      rethrow;
-    } on Object catch (e) {
-      throw ReleaseVerificationException(
-        ReleaseVerificationFailure.badSignature,
-        'unreadable signed manifest: $e',
-      );
-    }
-    if (manifestJson['releaseTag'] != releaseTag) {
-      throw ReleaseVerificationException(
-        ReleaseVerificationFailure.wrongRelease,
-        'the signed manifest is for ${manifestJson['releaseTag']}, not $releaseTag',
-      );
-    }
-    return _VerifiedRelease(parsedSums, manifestAssets);
-=======
     final sums = await get(kReleaseSumsAsset, kMaxSignedListBytes);
     final sumsSig = await get(kReleaseSumsSignatureAsset, kMaxSignatureBytes);
     final keyBytes = await get(kReleaseKeyAsset, kMaxKeyBlockBytes);
@@ -375,12 +231,14 @@ class ReleaseVerifier {
       installedVersion: installedVersion,
       expectedRepository: expectedRepository,
     );
->>>>>>> f259ec1fc
   }
 }
 
 /// SHA-256 of a file, streamed (release packages are hundreds of megabytes).
-Future<String> sha256OfFile(File file) => compute(sha256OfFileFast, file.path);
+Future<String> sha256OfFile(File file) async {
+  final digest = await crypto.sha256.bind(file.openRead()).first;
+  return digest.toString();
+}
 
 /// Default fetcher: GET with a hard size limit and a timeout, redirects followed by dart:io.
 Future<Uint8List> fetchSmallFile(Uri url, {required int maxBytes}) async {
