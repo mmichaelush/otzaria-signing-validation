@@ -17,6 +17,9 @@ on:
       - 'tool/signing/**'
       - 'docs/security/**'
       - 'CODE_SIGNING_POLICY.md'
+      - '.github/workflows/build-and-announce.yml'
+      - '.github/actions/attest-release-record/**'
+      - 'lib/update/signature/**'
       - '.github/workflows/signing_guard.yml'
       - '.github/workflows/signing_key_expiry.yml'
   push:
@@ -63,6 +66,8 @@ jobs:
       - name: Validate the signing policy and the keyring
         run: python3 -m signing.common.key_expiry --fail-within 0
         working-directory: tool
+      - name: Workflow security lint (signing secrets, injection, pull_request_target)
+        run: python3 tool/signing/lint_workflows.py
 
   tests:
     name: unit tests (${{ matrix.os }})
