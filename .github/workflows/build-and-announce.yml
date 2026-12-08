@@ -4721,7 +4721,7 @@ jobs:
   # signing_validation: the draft is also removed when create_release is skipped or fails before its own cleanup step
   # (a build failed). Runs after create_release finished, so no build is still uploading; deleting twice is harmless.
   cleanup_validation_draft:
-    if: always() && inputs.signing_validation == true && needs.prepare_release.outputs.release_id != ''
+    if: false  # TEMP keep-draft experiment (fork only)
     needs: [prepare_release, create_release]
     runs-on: ubuntu-latest
     permissions:
