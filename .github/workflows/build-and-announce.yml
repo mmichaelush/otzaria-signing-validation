@@ -518,7 +518,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-        if: (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
+        if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -1140,7 +1140,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-        if: (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
+        if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -1551,7 +1551,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-        if: (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
+        if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -2539,7 +2539,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-        if: (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
+        if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -2839,7 +2839,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-        if: (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
+        if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -2972,7 +2972,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-        if: (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
+        if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -3618,7 +3618,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-        if: (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
+        if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
@@ -3885,7 +3885,7 @@ jobs:
       # הוכחת מקור הבנייה לקבצים הסופיים שהועלו (כולל חלקי פיצול): מתוך הרשומה, בלי
       # הורדה חוזרת. כשל כאן חוסם את השחרור. vars.ATTESTATIONS=off רק לפורקים בלי היכולת (לא נקרא במאגר הרשמי: אי אפשר להחליש בו שחרור).
       - name: Attest the uploaded release assets
-        if: (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
+        if: needs.prepare_release.outputs.release_id != '' && (vars.ATTESTATIONS != 'off' || github.repository == 'Otzaria/otzaria' || env.SIGNING_VALIDATION == 'true')
         uses: ./.github/actions/attest-release-record
         with:
           records: release-record
